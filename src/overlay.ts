@@ -1,5 +1,5 @@
 import { infall } from "./accretion";
-import { skyLayer } from "./renderer/sky";
+import { createSky } from "./renderer/sky";
 import { bodies, SYSTEM, bodySize } from "./system";
 import { diagnostic } from "./analytics";
 import { S } from "./core";
@@ -42,9 +42,10 @@ export function overlay(t: Tools) {
     c = e.cam,
     el = $<HTMLCanvasElement>("overlay"),
     ctx = el.getContext("2d")!;
-  let sky = document.createElement("canvas");
-  sky.style = "position:absolute;inset:0";
-  $("space").prepend(sky);
+  let skyCanvas = document.createElement("canvas");
+  skyCanvas.style = "position:absolute;inset:0;pointer-events:none";
+  $("space").prepend(skyCanvas);
+  const sky = createSky(skyCanvas);
   click("layers", () => {
     popup(
       "观测图层",
@@ -91,10 +92,11 @@ export function overlay(t: Tools) {
       w = c.w,
       h = c.h;
     if (el.width !== w || el.height !== h) {
-      sky.width = el.width = w;
-      sky.height = el.height = h;
-      skyLayer(sky, w, h);
+      el.width = w;
+      el.height = h;
+      sky.resize(w, h);
     }
+    sky.draw(c);
     ctx.clearRect(0, 0, w, h);
     const unit = 10 ** Math.floor(Math.log10(c.unit * 150)),
       gap = unit / c.unit;
