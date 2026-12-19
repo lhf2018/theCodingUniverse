@@ -1,0 +1,26 @@
+{
+  "name": "project-genesis",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "tsx test/physics.ts && tsx test/orbits.ts",
+    "check": "node test/browser.mjs",
+    "bench": "node test/bench.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "lucide": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "@webgpu/types": "^0.1.60",
+    "vite": "^6.2.0",
+    "typescript": "^5.8.0",
+    "playwright": "^1.51.0",
+    "tsx": "^4.19.0",
+    "prettier": "^3.5.0"
+  }
+}

@@ -1,0 +1,125 @@
+import { S, put, rng, type State } from "./core";
+import type { Camera } from "./renderer/camera";
+
+// Added particles are ordinary simulated matter. Only initial position and
+// velocity are prescribed, with sub-circular angular momentum and small infall.
+export function addGas(w: State) {
+  const a = w.data,
+    i = a.findIndex((v, j) => j % S === 19 && v === 2) - 19;
+  if (i < 0) return;
+  const b = new Float32Array(a.length + 1200 * S),
+    u = rng(w.next + w.seed);
+  b.set(a);
+  for (let j = 0; j < 1200; j++) {
+    const t = u() * Math.PI * 2,
+      c = Math.cos(t),
+      s = Math.sin(t),
+      d = a[i + 7] * (3 + u() * 5);
+    const v = Math.sqrt((Math.max(0, w.r.G) * a[i + 3]) / d),
+      speed = v * (0.61 + 0.26 * u());
+    const vx = -s * speed - c * v * 0.15,
+      vy = c * speed - s * v * 0.15;
+    put(
+      b,
+      a.length / S + j,
+      w.next++,
+      [
+        a[i] + c * d,
+        a[i + 1] + s * d * 0.6 + (u() - 0.5) * d * 0.06,
+        a[i + 2] + s * d * 0.8,
+      ],
+      [a[i + 4] + vx, a[i + 5] + vy * 0.6, a[i + 6] + vy * 0.8],
+      0.001,
+      j % 4 ? 0xff8c42 : 0xffe7c4,
+      0.03,
+      0,
+      0.55 + u() * 0.8,
+    );
+  }
+  w.data = b;
+}
+
+// Short paths of the same IDs in world space. Reproject when the camera
+// turns, and never advance a path while paused.
+export function infall() {
+  type Point = { x: number; y: number; z: number; t: number };
+  const paths = new Map<number, Point[]>();
+  const bands = Array.from({ length: 8 }, () => [] as number[]);
+  let world: State | undefined,
+    tick = -1;
+  return (w: State, cam: Camera, ctx: CanvasRenderingContext2D) => {
+    const a = w.data;
+    if (w !== world || w.tick < tick) {
+      world = w;
+      paths.clear();
+      tick = -1;
+    }
+    if (a[19] !== 2) {
+      paths.clear();
+      return;
+    }
+    if (tick !== w.tick) {
+      tick = w.tick;
+      for (let i = S; i < Math.min(192 * S, a.length); i += S) {
+        if (!a[i + 3] || a[i + 19]) continue;
+        const x = a[i],
+          y = a[i + 1],
+          z = a[i + 2],
+          id = a[i + 15];
+        if (
+          (x - a[0]) ** 2 + (y - a[1]) ** 2 + (z - a[2]) ** 2 >
+          Math.max(15, a[7] * 11) ** 2
+        )
+          continue;
+        let list = paths.get(id);
+        if (!list) {
+          list = [];
+          paths.set(id, list);
+        }
+        list.push({ x, y, z, t: tick });
+      }
+      for (let [id, list] of paths) {
+        while (list.length && tick - list[0].t > 50) list.shift();
+        if (!list.length) paths.delete(id);
+      }
+    }
+    const m = cam.matrix.elements;
+    ctx.save();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "#ffbb71";
+    for (const band of bands) band.length = 0;
+    for (const list of paths.values()) {
+      let px = 0,
+        py = 0,
+        prev = -1;
+      for (let j = 0; j < list.length; j++) {
+        const { x, y, z, t } = list[j];
+        const depth = m[3] * x + m[7] * y + m[11] * z + m[15];
+        if (depth <= 0) {
+          prev = -1;
+          continue;
+        }
+        const sx =
+          cam.w * 0.5 * (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth);
+        const sy =
+          cam.h * 0.5 * (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth);
+        if (prev >= 0 && t - prev < 17) {
+          bands[Math.floor(((tick - t) * 8) / 51)].push(px, py, sx, sy);
+        }
+        px = sx;
+        py = sy;
+        prev = t;
+      }
+    }
+    bands.forEach((band, i) => {
+      ctx.globalAlpha = 0.7 * (1 - i / 8) ** 1.8;
+      ctx.beginPath();
+      for (let j = 0; j < band.length; j += 4) {
+        ctx.moveTo(band[j], band[j + 1]);
+        ctx.lineTo(band[j + 2], band[j + 3]);
+      }
+      ctx.stroke();
+    });
+    ctx.restore();
+  };
+}

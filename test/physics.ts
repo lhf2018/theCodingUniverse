@@ -1,0 +1,32 @@
+import { create } from "../src/presets";
+import { advance } from "../src/physics";
+import assert from "node:assert/strict";
+let w = create(1, 2);
+advance(w, 24000);
+let radius = Math.hypot(...w.data.slice(0, 3));
+console.log({ radius, tick: w.tick });
+assert(Math.abs(radius - 10) < 0.02);
+let m = create(1, 2);
+m.r.collision = 2;
+m.r.merge = 50;
+m.data[20] = 10;
+advance(m, 1);
+assert.equal(m.data.length, 20);
+assert.equal(m.data[3], 800);
+let f = create(1, 2);
+f.r.fields.push({ kind: "freeze", p: [10, 0, 0], r: 1, k: 0, axis: [0, 0, 1] });
+advance(f, 20);
+assert.equal(f.data[1], 0);
+assert.notEqual(f.data[21], 0);
+import { compile } from "../src/rules/math";
+assert.throws(() => compile("window.alert(1)"));
+assert.equal(compile("F = 1 + 3*2^2")(new Float64Array()), 13);
+for (let i = 0; i < 10; i++) {
+  let u = create(i, 800);
+  advance(u, 10);
+  assert(u.data.every(Number.isFinite));
+}
+let q = create(1, 2);
+q.r.formula = "F = -m1 * m2 / (r*r)";
+advance(q, 1);
+assert(q.data[8] > 0);

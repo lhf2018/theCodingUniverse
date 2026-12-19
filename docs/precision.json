@@ -1,0 +1,31 @@
+{
+  "info": [
+    "NVIDIA GeForce RTX 3080",
+    "nvidia · ampere",
+    256,
+    100000
+  ],
+  "results": [
+    {
+      "samples": 64,
+      "backend": "WebGPU",
+      "fps": 60.1,
+      "hz": 120.3,
+      "finite": true
+    },
+    {
+      "samples": 256,
+      "backend": "WebGPU",
+      "fps": 60.2,
+      "hz": 120.3,
+      "finite": true
+    },
+    {
+      "samples": 512,
+      "backend": "WebGPU",
+      "fps": 60,
+      "hz": 120,
+      "finite": true
+    }
+  ]
+}
