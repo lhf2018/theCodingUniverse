@@ -1,6 +1,6 @@
 import { infall } from "./accretion";
 import { createSky } from "./renderer/sky";
-import { bodies, SYSTEM, bodySize } from "./system";
+import { bodies, SYSTEM, bodySize, displayPosition } from "./system";
 import { diagnostic } from "./analytics";
 import { S } from "./core";
 import { $, popup, click } from "./ui";
@@ -163,16 +163,17 @@ export function overlay(t: Tools) {
         const k = a[i + 19],
           b = bodies[k - 3];
         if (!b) continue;
-        const [x, y, z] = c.project(...xyz(a, i));
+        const p = displayPosition(a, i),
+          [x, y, z] = c.project(...p);
         const m = c.matrix.elements,
-          depth = m[3] * a[i] + m[7] * a[i + 1] + m[11] * a[i + 2] + m[15];
+          depth = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
         const radius = (bodySize(k, a[i + 7]) * c.radius) / (depth * c.unit);
         if (
           depth <= 0 ||
           z > 1 ||
           z < 0 ||
           radius > 80 ||
-          ((k === 9 || k === 10) && c.radius > 38)
+          (k === 12 && c.radius > 38)
         )
           continue;
         const off = radius + 9;
@@ -186,7 +187,7 @@ export function overlay(t: Tools) {
     if (e.blackHole || t.ids.size)
       for (
         let i = 0;
-        i < (e.holes === 1 && a[19] === 2 && !t.ids.size ? S : a.length);
+        i < a.length;
         i += S
       ) {
         if (a[i + 19] !== 2 && !t.ids.has(a[i + 15])) continue;

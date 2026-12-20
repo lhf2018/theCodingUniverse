@@ -13,7 +13,7 @@ try {
   await p.fill("#formula", "F = -G*m1*m2/(r*r+epsilon)");
   await p.click("#apply");
   await p.waitForFunction(
-    () => sim.backend.label === "CPU Worker" && sim.w.data[8] < 0,
+    () => sim.backend.label === "WebGPU" && sim.w.data[8] < 0,
   );
   console.log(await p.evaluate(() => [sim.w.data[8], sim.backend.label]));
   await p.click("#basic");

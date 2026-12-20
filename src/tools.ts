@@ -1,4 +1,4 @@
-import { bodySize, bodies, SYSTEM } from "./system";
+import { bodySize, bodies, SYSTEM, displayPosition } from "./system";
 import { type V, type Field, S, clamp, put, palette, rng } from "./core";
 import type { Engine } from "./engine";
 import { addGas } from "./accretion";
@@ -409,7 +409,7 @@ export class Tools {
       kind = a[i + 19];
     this.e.cam.zoom =
       kind >= 3
-        ? bodySize(kind, a[i + 7]) * (kind === 7 ? 8.8 : 6)
+        ? bodySize(kind, a[i + 7]) * (kind === 9 ? 8.8 : kind === 12 ? 14 : 6)
         : Math.min(this.e.cam.radius, 24);
   }
   inspect() {
@@ -591,14 +591,16 @@ export class Tools {
       cam.spin = false;
       $("orbit").classList.remove("on");
     }
-    if (
-      this.follow &&
-      this.ids.size === 1 &&
-      a[19] === 2 &&
-      this.ids.has(a[15])
-    ) {
-      cam.target.set(a[0], a[1], a[2]);
-      return;
+    if (this.follow && this.ids.size === 1) {
+      const i = this.selected()[0];
+      if (i !== undefined && a[i + 19] === 2) {
+        cam.target.set(a[i], a[i + 1], a[i + 2]);
+        return;
+      }
+      if (i !== undefined && a[i + 19] >= 3) {
+        cam.target.set(...displayPosition(a, i));
+        return;
+      }
     }
     if (this.com || this.follow) {
       let m = 0,

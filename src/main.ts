@@ -181,7 +181,7 @@ click("system", () => {
   }
   popup(
     "天体导航",
-    '<div class="systemActions"><button class="primary" id="leaveSystem">返回'+(previous?.name??names[0])+'</button><button id="overview">恒星系全景</button></div><div class="objects">' +
+    '<div class="systemActions"><button class="primary" id="leaveSystem">返回'+(previous?.name??names[0])+'</button><button id="overview">太阳系全景</button></div><div class="objects">' +
       bodies
         .map(
           (b, i) =>
@@ -232,9 +232,20 @@ e.frameHook = () => {
   const pending = e.backend === e.gpu ? (e.gpu?.pendingCaptures ?? 0) : 0;
   $("sink").hidden = !e.blackHole;
   if (e.blackHole) {
-    const i = e.w.data.findIndex((v, k) => k % S === 19 && v === 2) - 19;
-    if (i >= 0) {
-      $("massLive").textContent = "黑洞质量 " + e.w.data[i + 3].toFixed(3);
+    let mass = 0,
+      n = 0,
+      primary = 0;
+    for (let i = 0; i < e.w.data.length; i += S)
+      if (e.w.data[i + 19] === 2 && e.w.data[i + 3] > 0) {
+        if (!n) primary = e.w.data[i + 3];
+        mass += e.w.data[i + 3];
+        n++;
+      }
+    if (n) {
+      $("massLive").textContent =
+        n === 1
+          ? "黑洞质量 " + primary.toFixed(3)
+          : "黑洞合计 " + mass.toFixed(3);
       $("caught").textContent =
         "累计捕获 " + ((e.w.captured ?? 0) + pending).toLocaleString();
     }
@@ -306,7 +317,7 @@ e.update = () => {
   render();
   $("name").textContent = names[e.w.preset];
   $("system").innerHTML =
-    icon(icons.Orbit) + (e.w.preset === SYSTEM ? "天体导航" : "曜心恒星系");
+    icon(icons.Orbit) + (e.w.preset === SYSTEM ? "天体导航" : "太阳系");
   const inSystem=e.w.preset===SYSTEM;
   if(!inSystem)previous=undefined;
   $("backExperiment").hidden=!inSystem;

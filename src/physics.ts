@@ -111,7 +111,7 @@ export function step(w: State, out: Float32Array) {
     }
   if (r.collision)
     for (let i = 0; i < N; i += S) {
-      if (!a[i + 3] || frozen.has(i)) continue;
+      if (!a[i + 3] || frozen.has(i) || a[i + 19] === 2) continue;
       let id = key(
         Math.floor(a[i] / cell),
         Math.floor(a[i + 1] / cell),
@@ -119,7 +119,8 @@ export function step(w: State, out: Float32Array) {
       );
       for (let shift of neighbors)
         for (let j = bins.get(id + shift) ?? -1; j > i; j = next[j / S]) {
-          if (!a[j + 3] || frozen.has(j)) continue;
+          if (!a[j + 3] || frozen.has(j) || a[i + 19] === 2 || a[j + 19] === 2)
+            continue;
           let x = a[j] - a[i],
             y = a[j + 1] - a[i + 1],
             z = a[j + 2] - a[i + 2],

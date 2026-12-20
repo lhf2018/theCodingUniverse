@@ -22,7 +22,28 @@ export const vars =
   "r dx dy dz m1 m2 q1 q2 time speed type1 type2 G epsilon A B".split(" ");
 type Node = { name: string; children: Node[] };
 type Expr = (v: Float64Array) => number;
-export function compile(input: string): Expr {
+const codes: Record<string, number> = {
+  VAR: 0,
+  CONST: 1,
+  "+": 2,
+  "-": 3,
+  "*": 4,
+  "/": 5,
+  "^": 6,
+  negative: 7,
+  sin: 8,
+  cos: 9,
+  tan: 10,
+  abs: 11,
+  sqrt: 12,
+  exp: 13,
+  log: 14,
+  pow: 15,
+  min: 16,
+  max: 17,
+  clamp: 18,
+};
+function parse(input: string): Node {
   if (input.length > 512) throw Error("超过 512 字符");
   let tokens = Array.from(
     input.matchAll(/\d*\.?\d+(?:[eE][-+]?\d+)?|[a-zA-Z]\w*|[^\s]/g),
@@ -39,17 +60,17 @@ export function compile(input: string): Expr {
     if (peek() !== k) fail("需要 " + k);
     i++;
   }
-  function parse(level = 0): Node {
+  function expr(level = 0): Node {
     if (++size > 80) fail("表达式过于复杂");
     let name = peek(),
       node: Node = { name, children: [] };
     if (name === "(") {
       i++;
-      node = parse();
+      node = expr();
       take(")");
     } else if (name === "-" || name === "+") {
       i++;
-      node = parse(3);
+      node = expr(3);
       if (name === "-") node = { name: "negative", children: [node] };
     } else if (name && (vars.includes(name) || Number.isFinite(+name))) i++;
     else if (Object.hasOwn(ops, name) && /^[a-z]/.test(name)) {
@@ -57,7 +78,7 @@ export function compile(input: string): Expr {
       take("(");
       for (let j = 0; j < ops[name][1]; j++) {
         if (j) take(",");
-        node.children.push(parse());
+        node.children.push(expr());
       }
       take(")");
     } else fail("未知变量或缺少数值 " + name);
@@ -73,10 +94,15 @@ export function compile(input: string): Expr {
                 : 0;
       if (rank <= level) break;
       i++;
-      node = { name: op, children: [node, parse(rank - (op === "^" ? 1 : 0))] };
+      node = { name: op, children: [node, expr(rank - (op === "^" ? 1 : 0))] };
     }
     return node;
   }
+  const ast = expr();
+  if (peek()) fail("出现多余输入");
+  return ast;
+}
+export function compile(input: string): Expr {
   function build(n: Node): Expr {
     let k = vars.indexOf(n.name);
     if (k >= 0) return (v) => v[k];
@@ -92,9 +118,25 @@ export function compile(input: string): Expr {
         ? (v) => fn(a(v), b(v))
         : (v) => fn(a(v));
   }
-  const ast = parse();
-  if (peek()) fail("出现多余输入");
-  return build(ast);
+  return build(parse(input));
+}
+export function encode(input: string) {
+  const out: number[] = [];
+  function emit(n: Node) {
+    let k = vars.indexOf(n.name);
+    if (k >= 0) {
+      out.push(codes.VAR, k);
+      return;
+    }
+    if (!n.children.length) {
+      out.push(codes.CONST, +n.name);
+      return;
+    }
+    for (let c of n.children) emit(c);
+    out.push(n.name === "^" ? codes["^"] : codes[n.name], 0);
+  }
+  emit(parse(input));
+  return new Float32Array(out);
 }
 export function preview(r: Rules, formula: string) {
   const fn = formula ? compile(formula) : null;

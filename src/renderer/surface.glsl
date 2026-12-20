@@ -40,6 +40,10 @@ void main(){
  vec3 albedo=base,air=base;
  float glint=0.;
  if(kind==2.){
+ float cloud=fbm(p*1.55+vec3(2.4*fine,n.y*1.1,1.6*h));
+ albedo=mix(vec3(.72,.52,.22),vec3(.96,.86,.58),smoothstep(.28,.74,cloud));
+ air=vec3(.92,.78,.42);
+ }else if(kind==3.){
  // continents, shallow ocean shelves, ice caps and a second cloud layer
  float land=smoothstep(.54,.56,h);
  vec3 sea=mix(vec3(.015,.085,.24),vec3(.03,.55,.7),smoothstep(.39,.58,h));
@@ -50,17 +54,22 @@ void main(){
  albedo=mix(albedo,vec3(.98),smoothstep(.46,.68,cloud)*.94);
  glint=pow(max(0.,dot(reflect(-lightDir,n),V)),55.)*(1.-land);
  air=vec3(.19,.57,1.);
- }else if(kind==3.||kind==4.||kind==5.){
+ }else if(kind==4.){
+ albedo=mix(vec3(.42,.16,.08),vec3(.78,.38,.16),smoothstep(.32,.72,h));
+ albedo=mix(albedo,vec3(.86,.9,.94),smoothstep(.82,.96,abs(n.y)+.12*(fine-.45)));
+ air=vec3(.72,.38,.22);
+ }else if(kind==5.||kind==6.||kind==7.||kind==8.){
  float lat=dot(n,axis);
  float shift=(h-.5)*.06+(fine-.5)*.033;
  float f=lat+shift;
  float stripe=.5+.22*sin(f*21.)+.12*sin(f*63.)+.045*cos(f*215.)+.1*sin(11.*f+1.8)+.1*fine;
+ if(kind==7.||kind==8.) stripe=.5+.1*sin(f*14.)+.05*sin(f*41.)+.06*fine;
  albedo=mix(base*vec3(.54,.45,.39),mix(base,vec3(1.),.45),smoothstep(.18,.86,stripe));
- if(kind==3.){
+ if(kind==5.){
  float spot=length(vec2((n.x-.23)*.54,lat+.25+shift));
  if(n.z>0.)albedo=mix(albedo,vec3(.75,.26,.1),1.-smoothstep(.07,.14,spot));
  }
- if(kind==4.){
+ if(kind==6.){
  // Shadow where a ray towards the star intersects the ring annulus.
  float t=-lat/(dot(lightDir,axis)+.0001);
  float rad=length(n+t*lightDir);
@@ -70,7 +79,7 @@ void main(){
  albedo=base*(.46+.95*h+.5*(fine-.45));
  albedo+=smoothstep(.58,.72,fine)*.2;
  }
- float atmosphere=kind>=2.&&kind<=5.?1.:.15;
+ float atmosphere=kind>=2.&&kind<=8.? (kind==4.? .4 : 1.) : .15;
  vec3 c=albedo*(.093+lit*(.12*day+direct))+.6*glint*lit;
  c+=air*atmosphere*lit*(.055+.81*day)*pow(1.-mu,2.4);
  c+=vec3(.025,.044,.079)*rim;

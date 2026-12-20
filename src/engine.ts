@@ -21,23 +21,21 @@ export class Engine {
     if (forceCPU) return "网址指定 CPU 调试模式";
     if (!this.gpu || this.gpu.lost) return "未获得硬件 WebGPU";
     if (this.compare) return "同步对照";
-    if (
-      this.blackHole &&
-      (this.holes > 1 ||
-        this.w.data[19] !== 2 ||
-        r.fields.some((f) => f.kind === "freeze"))
-    )
-      return "多黑洞、非首位黑洞或局部冻结";
-    if (r.collision) return "碰撞与合并";
-    if (r.formula) return "自定义公式";
-    if (r.repel || r.life) return "短程网格";
-    if (r.bound) return "边界处理";
-    if (r.fields.length > 32) return "局部场超过 32 个";
+    const stars = this.w.data.length / S;
+    const paramBytes =
+      (32 +
+        r.fields.length * 12 +
+        stars +
+        36 +
+        (r.formula ? 512 : 0)) *
+      4;
     if (
       !this.w.data.length ||
       this.w.data.byteLength > this.gpu.d.limits.maxStorageBufferBindingSize
     )
       return "缓冲区规格";
+    if (paramBytes > this.gpu.d.limits.maxStorageBufferBindingSize)
+      return "局部场或规则缓冲超出设备上限";
     return "";
   }
   cam = new Camera();

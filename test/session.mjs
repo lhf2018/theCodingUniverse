@@ -12,6 +12,6 @@ export async function open(url = "", width = 1440, height = 900) {
     if (["error", "warning"].includes(m.type()))
       console.log(m.text().slice(0, 800));
   });
-  await p.goto("http://localhost:5173/" + url);
+  await p.goto((process.env.BASE || "http://localhost:5173/") + url);
   return { browser, p };
 }

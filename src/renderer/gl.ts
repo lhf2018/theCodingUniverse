@@ -13,12 +13,14 @@ export class GL {
     depthWrite: false,
     depthTest: false,
     uniforms: {
-      lens: { value: new T.Vector4(0, 0, 0, 1) },
+      lens: { value: Array.from({ length: 8 }, () => new T.Vector4(0, 0, 0, 0)) },
+      lensCount: { value: 0 },
       scale: { value: 1 },
       heat: { value: 0 },
     },
     vertexShader: `
- uniform vec4 lens;
+ uniform vec4 lens[8];
+ uniform int lensCount;
  attribute vec4 col;attribute vec4 vel;attribute float mass;attribute float temp;
  uniform float scale,heat;varying vec3 tint;varying float size,star;
  void main(){
@@ -26,7 +28,11 @@ export class GL {
  star=col.w;
  if(star>=3.){gl_Position=vec4(-2.,-2.,0.,1.);gl_PointSize=0.;return;}
  size=clamp(scale*100./p.w,0.65,6.);
- vec2 diff=p.xy/p.w-lens.xy;diff.x*=lens.w;float d2=dot(diff,diff);p.xy+=vec2(diff.x/lens.w,diff.y)*p.w*lens.z*lens.z/(d2+lens.z*lens.z+.000001);gl_Position=p;
+ for(int i=0;i<8;i++){
+  if(i>=lensCount) break;
+  vec2 diff=p.xy/p.w-lens[i].xy;diff.x*=lens[i].w;float d2=dot(diff,diff);p.xy+=vec2(diff.x/lens[i].w,diff.y)*p.w*lens[i].z*lens[i].z/(d2+lens[i].z*lens[i].z+.000001);
+ }
+ gl_Position=p;
  gl_PointSize=mass<=0.?0.:(star>0.?min(440.,190.*size):min(64.,(9.+temp*4.)*size));
  tint=mass<=0.?vec3(0.):mix(col.rgb,mix(vec3(.05,.3,1.),vec3(1.,.18,.02),min(1.,length(vel.xyz)/12.)),max(heat,.15*min(1.,length(vel.xyz)/19.)))*temp;
  }`,
@@ -79,20 +85,19 @@ export class GL {
     this.mat.uniforms.scale.value =
       (cam.h / 800) ** 0.5 * Math.min(2, ((20000 * S) / a.length) ** 0.27);
     this.mat.uniforms.heat.value = heat;
-    const lens = this.mat.uniforms.lens.value;
-    lens.set(0, 0, 0, 1);
-    if (w.preset === 3 || a[19] === 2 || w.data.length < 2e6)
-      for (let i = 0; i < a.length; i += S)
-        if (a[i + 19] === 2) {
+    const lenses = this.mat.uniforms.lens.value as T.Vector4[];
+    let count = 0;
+    for (let i = 0; i < a.length && count < 8; i += S)
+        if (a[i + 19] === 2 && a[i + 3] > 0) {
           let [x, y] = cam.project(a[i], a[i + 1], a[i + 2]);
-          lens.set(
+          lenses[count++].set(
             (2 * x) / cam.w - 1,
             1 - (2 * y) / cam.h,
             (2.8 * a[i + 7]) / cam.unit / cam.h,
             cam.w / cam.h,
           );
-          break;
         }
+    this.mat.uniforms.lensCount.value = count;
     renderer.render(this.scene, cam.c);
   }
 }

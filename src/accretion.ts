@@ -54,23 +54,37 @@ export function infall() {
       paths.clear();
       tick = -1;
     }
-    if (a[19] !== 2) {
+    const holes: number[] = [];
+    for (let i = 0; i < a.length; i += S)
+      if (a[i + 19] === 2 && a[i + 3] > 0) holes.push(i);
+    if (!holes.length) {
       paths.clear();
       return;
     }
     if (tick !== w.tick) {
       tick = w.tick;
-      for (let i = S; i < Math.min(192 * S, a.length); i += S) {
+      const taken = holes.map(() => 0);
+      for (let i = 0; i < a.length; i += S) {
         if (!a[i + 3] || a[i + 19]) continue;
         const x = a[i],
           y = a[i + 1],
           z = a[i + 2],
           id = a[i + 15];
-        if (
-          (x - a[0]) ** 2 + (y - a[1]) ** 2 + (z - a[2]) ** 2 >
-          Math.max(15, a[7] * 11) ** 2
-        )
-          continue;
+        let near = -1;
+        for (let h = 0; h < holes.length; h++) {
+          const hole = holes[h];
+          if (
+            (x - a[hole]) ** 2 +
+              (y - a[hole + 1]) ** 2 +
+              (z - a[hole + 2]) ** 2 <=
+            Math.max(15, a[hole + 7] * 11) ** 2
+          ) {
+            near = h;
+            break;
+          }
+        }
+        if (near < 0 || taken[near] >= 192) continue;
+        taken[near]++;
         let list = paths.get(id);
         if (!list) {
           list = [];
@@ -79,40 +93,65 @@ export function infall() {
         list.push({ x, y, z, t: tick });
       }
       for (let [id, list] of paths) {
-        while (list.length && tick - list[0].t > 50) list.shift();
+        while (list.length && tick - list[0].t > 18) list.shift();
+        while (list.length > 2) {
+          let len = 0;
+          for (let j = 1; j < list.length; j++)
+            len += Math.hypot(
+              list[j].x - list[j - 1].x,
+              list[j].y - list[j - 1].y,
+              list[j].z - list[j - 1].z,
+            );
+          if (len <= 1.6) break;
+          list.shift();
+        }
         if (!list.length) paths.delete(id);
       }
     }
     const m = cam.matrix.elements;
     ctx.save();
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.15;
     ctx.strokeStyle = "#ffbb71";
     for (const band of bands) band.length = 0;
+    const span = Math.max(12, cam.h * 0.02);
     for (const list of paths.values()) {
-      let px = 0,
-        py = 0,
-        prev = -1;
+      const pts: { x: number; y: number; t: number }[] = [];
       for (let j = 0; j < list.length; j++) {
         const { x, y, z, t } = list[j];
         const depth = m[3] * x + m[7] * y + m[11] * z + m[15];
         if (depth <= 0) {
-          prev = -1;
+          pts.push({ x: NaN, y: NaN, t });
           continue;
         }
-        const sx =
-          cam.w * 0.5 * (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth);
-        const sy =
-          cam.h * 0.5 * (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth);
-        if (prev >= 0 && t - prev < 17) {
-          bands[Math.floor(((tick - t) * 8) / 51)].push(px, py, sx, sy);
-        }
-        px = sx;
-        py = sy;
-        prev = t;
+        pts.push({
+          x: cam.w * 0.5 * (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth),
+          y: cam.h * 0.5 * (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth),
+          t,
+        });
+      }
+      let head = pts.length - 1;
+      while (head >= 0 && !Number.isFinite(pts[head].x)) head--;
+      if (head < 1) continue;
+      let traveled = 0;
+      for (let j = head; j > 0; j--) {
+        const a = pts[j - 1],
+          b = pts[j];
+        if (!Number.isFinite(a.x) || !Number.isFinite(b.x) || b.t - a.t >= 17)
+          break;
+        const step = Math.hypot(b.x - a.x, b.y - a.y);
+        if (step > span * 1.4) break;
+        traveled += step;
+        if (traveled > span) break;
+        bands[Math.min(7, Math.floor(((tick - b.t) * 8) / 19))].push(
+          a.x,
+          a.y,
+          b.x,
+          b.y,
+        );
       }
     }
     bands.forEach((band, i) => {
-      ctx.globalAlpha = 0.7 * (1 - i / 8) ** 1.8;
+      ctx.globalAlpha = 0.55 * (1 - i / 8) ** 1.8;
       ctx.beginPath();
       for (let j = 0; j < band.length; j += 4) {
         ctx.moveTo(band[j], band[j + 1]);

@@ -1,105 +1,128 @@
 import { put, S, type V } from "./core";
 export const SYSTEM = 10;
 // Layout is in simulation units. The optical radius is exaggerated separately.
-export const bodies = [
+export const bodies: {
+  name: string;
+  class: string;
+  mass: number;
+  rad: number;
+  size: number;
+  color: number;
+  orbit: number;
+  phase: number;
+  tilt: number;
+  parent?: number;
+}[] = [
   {
-    name: "曜心",
+    name: "太阳",
     class: "黄矮星",
     mass: 880,
     rad: 2.7,
     size: 3.85,
-    color: 0xffac44,
+    color: 0xffcc66,
     orbit: 0,
     phase: 0,
     tilt: 0,
   },
   {
-    name: "赤岩",
+    name: "水星",
     class: "岩质行星",
-    mass: 0.012,
-    rad: 0.18,
-    size: 1.02,
-    color: 0xcd6843,
-    orbit: 9,
-    phase: 1.85,
+    mass: 0.008,
+    rad: 0.12,
+    size: 0.72,
+    color: 0xb5b0a8,
+    orbit: 6.5,
+    phase: 0.42,
     tilt: 0.12,
   },
   {
-    name: "澜海",
+    name: "金星",
+    class: "岩质行星",
+    mass: 0.04,
+    rad: 0.22,
+    size: 1.18,
+    color: 0xe6c27a,
+    orbit: 9.5,
+    phase: 2.15,
+    tilt: 0.06,
+  },
+  {
+    name: "地球",
     class: "海洋行星",
-    mass: 0.09,
-    rad: 0.31,
-    size: 1.85,
-    color: 0x288ae2,
-    orbit: 15,
+    mass: 0.72,
+    rad: 0.18,
+    size: 1.42,
+    color: 0x3a7bd5,
+    orbit: 13,
     phase: 3.42,
-    tilt: -0.06,
-  },
-  {
-    name: "苍岚",
-    class: "气态巨行星",
-    mass: 2.8,
-    rad: 0.72,
-    size: 1.32,
-    color: 0xffb47c,
-    orbit: 27,
-    phase: 0.36,
-    tilt: 0.04,
-  },
-  {
-    name: "绮环",
-    class: "带环巨行星",
-    mass: 4.1,
-    rad: 0.83,
-    size: 1.68,
-    color: 0xe5c59d,
-    orbit: 41,
-    phase: 3.5,
     tilt: -0.04,
   },
   {
-    name: "霜蓝",
+    name: "火星",
+    class: "岩质行星",
+    mass: 0.012,
+    rad: 0.16,
+    size: 0.96,
+    color: 0xc1440e,
+    orbit: 17.5,
+    phase: 5.05,
+    tilt: 0.08,
+  },
+  {
+    name: "木星",
+    class: "气态巨行星",
+    mass: 2.8,
+    rad: 0.78,
+    size: 1.72,
+    color: 0xd4a574,
+    orbit: 28,
+    phase: 0.36,
+    tilt: 0.03,
+  },
+  {
+    name: "土星",
+    class: "带环巨行星",
+    mass: 1.6,
+    rad: 0.7,
+    size: 1.58,
+    color: 0xe6d3a3,
+    orbit: 40,
+    phase: 3.5,
+    tilt: -0.05,
+  },
+  {
+    name: "天王星",
     class: "冰巨行星",
-    mass: 1.2,
-    rad: 0.54,
-    size: 2.26,
-    color: 0x66bfe6,
-    orbit: 59,
+    mass: 0.35,
+    rad: 0.42,
+    size: 1.86,
+    color: 0x7fdbda,
+    orbit: 53,
     phase: 5.12,
-    tilt: 0.09,
+    tilt: 0.07,
   },
   {
-    name: "砾月",
+    name: "海王星",
+    class: "冰巨行星",
+    mass: 0.38,
+    rad: 0.4,
+    size: 1.78,
+    color: 0x3d6cb3,
+    orbit: 64,
+    phase: 1.18,
+    tilt: -0.06,
+  },
+  {
+    name: "月球",
     class: "岩质卫星",
-    mass: 0.0005,
-    rad: 0.052,
-    size: 0.25,
-    color: 0xb6b2aa,
-    orbit: 1.8,
+    mass: 0.0006,
+    rad: 0.05,
+    size: 0.32,
+    color: 0xc8c4bc,
+    orbit: 0.32,
     phase: 1.5,
-    tilt: 0.11,
-  },
-  {
-    name: "远汐",
-    class: "冰卫星",
-    mass: 0.0002,
-    rad: 0.039,
-    size: 0.29,
-    color: 0xd5e8ee,
-    orbit: 3.36,
-    phase: 3.26,
-    tilt: -0.09,
-  },
-  {
-    name: "逐光",
-    class: "长椭圆轨道彗星",
-    mass: 0.00001,
-    rad: 0.028,
-    size: 0.34,
-    color: 0x92e6ff,
-    orbit: 43,
-    phase: 2.46,
-    tilt: 0.84,
+    tilt: 0.09,
+    parent: 3,
   },
 ];
 export function design(a: Float32Array, u: () => number) {
@@ -157,15 +180,15 @@ export function design(a: Float32Array, u: () => number) {
       b.color,
       b.rad,
       1,
-      i === 6 ? 3 : i === 7 ? 4 : 0,
-      i === 8 ? 0.54 : i === 6 || i === 7 ? -1 : 1,
+      b.parent ?? 0,
+      1,
     ),
   );
   for (let i = bodies.length; i < n; i++) {
     const outer = u() < 0.36,
       angle = u() * Math.PI * 2,
       scatter = u() + u() + u() - 1.5;
-    const d = outer ? 50 + scatter * 5 : 20.5 + scatter * 2.8;
+    const d = outer ? 72 + scatter * 5 : 22.6 + scatter * 2.4;
     orbit(
       i,
       d,
@@ -194,9 +217,37 @@ export function bodySize(kind: number, r: number) {
   const b = bodies[kind - 3];
   return b ? (b.size * r) / b.rad : r;
 }
+// Optical radii are enlarged, so a physically stable moon can sit inside its
+// parent. Push the drawn satellite out along the same direction.
+export function displayPosition(a: Float32Array, i: number): V {
+  const p: V = [a[i], a[i + 1], a[i + 2]];
+  const b = bodies[a[i + 19] - 3];
+  if (b?.parent === undefined) return p;
+  const base = b.parent * S;
+  const dx = p[0] - a[base],
+    dy = p[1] - a[base + 1],
+    dz = p[2] - a[base + 2];
+  const dist = Math.hypot(dx, dy, dz) || 1;
+  const need =
+    bodySize(3 + b.parent, a[base + 7]) + bodySize(a[i + 19], a[i + 7]) + 0.18;
+  if (dist >= need) return p;
+  const s = need / dist;
+  return [a[base] + dx * s, a[base + 1] + dy * s, a[base + 2] + dz * s];
+}
 export function majorCount(a: Float32Array) {
   let k = 0;
   for (let i = 0; i < Math.min(a.length / S, 32); i++)
     if (a[i * S + 19]) k = i + 1;
   return k;
+}
+export function starIndices(a: Float32Array) {
+  const out: number[] = [];
+  for (let i = 0; i < a.length; i += S) if (a[i + 19]) out.push(i / S);
+  return out;
+}
+export function holeIndices(a: Float32Array) {
+  const out: number[] = [];
+  for (let i = 0; i < a.length; i += S)
+    if (a[i + 19] === 2 && a[i + 3] > 0) out.push(i / S);
+  return out;
 }

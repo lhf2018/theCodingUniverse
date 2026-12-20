@@ -229,7 +229,7 @@ export function layout() {
  <div class="row"><strong>自由飞行</strong><button id="leaveFlight">退出 · V</button></div>
  <div class="pad">${["Q 下降", "W 前进", "E 上升", "A 左移", "S 后退", "D 右移"].map((x) => '<button data-key="Key' + x[0] + '">' + x + "</button>").join("")}</div>
  <small>按住键或按钮移动 · Shift 加速<br>左拖转头 · 滚轮前后 · R 复位</small></div>
- <div id="view" class="panel">${btn("fly", "自由飞行 V · WASD 移动，Q/E 升降", "Compass", "自由飞行")}<button id="backExperiment" hidden></button><button id="system" title="曜心恒星系与天体导航"></button>${btn("layers", "观测图层", "Layers")}${btn("orbit", "自动环绕", "Spin")}${btn("center", "重置视角 R", "Focus")}${btn("hide", "隐藏界面 H", "Eye")}</div>
+ <div id="view" class="panel">${btn("fly", "自由飞行 V · WASD 移动，Q/E 升降", "Compass", "自由飞行")}<button id="backExperiment" hidden></button><button id="system" title="太阳系与天体导航"></button>${btn("layers", "观测图层", "Layers")}${btn("orbit", "自动环绕", "Spin")}${btn("center", "重置视角 R", "Focus")}${btn("hide", "隐藏界面 H", "Eye")}</div>
  <footer class="panel"><div class="transport">${btn("restart", "重新开始", "RotateCcw")}${btn("play", "暂停或继续", "Pause")}${btn("step", "单步", "StepForward")}<button id="speed">1× ${icon(ChevronDown)}</button></div><div id="track"></div><div class="transport">${btn("mark", "创建快照", "Bookmark", "快照")}${btn("branch", "宇宙分支", "GitBranch", "分支")}</div></footer>
  <div id="pop" class="panel" hidden></div><div id="notice" hidden></div>
  `;

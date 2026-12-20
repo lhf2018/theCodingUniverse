@@ -2,6 +2,7 @@ struct Body {p:vec4f,v:vec4f,a:vec4f,info:vec4f,color:vec4f}
 struct View{matrix:mat4x4f,screen:vec4f}
 @group(0) @binding(0) var<storage,read> data:array<Body>;
 @group(0) @binding(1) var<uniform> view:View;
+@group(0) @binding(2) var<storage,read> holes:array<u32>;
 struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec4f}
 @vertex fn vs(@builtin(vertex_index) j:u32,@builtin(instance_index) i:u32)->Out{
  let b=data[i];
@@ -14,8 +15,11 @@ struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec
  let heat=mix(vec3f(.02,.24,1),vec3f(1,.14,.01),min(1.,length(b.v.xyz)/12.));
  var col=mix(b.color.rgb,heat,max(view.screen.w,.15*min(1.,length(b.v.xyz)/19.)))*b.info.y;
  var pixel=uv*width;
- if(data[0].color.w==2. && star==0.){
-    let hole=data[0];
+ let nh=min(holes[0],16u);
+ if(star==0.){
+  for(var h=1u;h<=nh;h++){
+    let hole=data[holes[h]];
+    if(hole.p.w<=0. || hole.color.w!=2.){continue;}
     let delta=b.p.xyz-hole.p.xyz;
     let dist=length(delta);
     let close=clamp(1.-dist/max(16.,hole.v.w*12.),0.,1.);
@@ -39,6 +43,7 @@ struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec
       let lens=select(.09,.64,p.w>hp.w)*R*R/(dot(offset,offset)+.72*R*R);
       pixel+=offset*lens;
     }
+  }
  }
  return Out(vec4f(p.xy+pixel*2./view.screen.xy*p.w,p.zw),uv,vec4f(col,star));
 }

@@ -1,6 +1,6 @@
 import * as T from "three";
 import { S, type State } from "../core";
-import { SYSTEM, bodies, bodySize } from "../system";
+import { SYSTEM, bodies, bodySize, displayPosition } from "../system";
 import type { Camera } from "./camera";
 import surface from "./surface.glsl?raw";
 
@@ -80,7 +80,7 @@ class SystemView {
       lit: { value: 1 },
       axis: {
         value:
-          i === 4 ? this.ringAxis : new T.Vector3(0.16, 1, -0.13).normalize(),
+          i === 6 ? this.ringAxis : new T.Vector3(0.16, 1, -0.13).normalize(),
       },
       basis: { value: new T.Matrix3() },
     };
@@ -88,7 +88,7 @@ class SystemView {
       this.sphere,
       new T.ShaderMaterial({ uniforms, vertexShader, fragmentShader: surface }),
     );
-    if (i === 4) {
+    if (i === 6) {
       const ring = new T.Mesh(
         new T.RingGeometry(1.26, 2.32, 256),
         new T.ShaderMaterial({
@@ -129,7 +129,7 @@ class SystemView {
         obj = this.objects[k];
       if (!obj) continue;
       obj.mesh.visible = true;
-      obj.mesh.position.fromArray(a, i);
+      obj.mesh.position.set(...displayPosition(a, i));
       obj.mesh.scale.setScalar(bodySize(k + 3, a[i + 7]));
       obj.uniforms.base.value.fromArray(a, i + 16);
       if (k === 0) obj.uniforms.base.value.multiplyScalar(a[i + 13]);
