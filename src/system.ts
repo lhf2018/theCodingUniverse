@@ -12,6 +12,9 @@ export const bodies: {
   phase: number;
   tilt: number;
   parent?: number;
+  rings?: number;
+  ecc?: number;
+  spin?: number;
 }[] = [
   {
     name: "太阳",
@@ -23,6 +26,7 @@ export const bodies: {
     orbit: 0,
     phase: 0,
     tilt: 0,
+    spin: 0.18,
   },
   {
     name: "水星",
@@ -34,6 +38,7 @@ export const bodies: {
     orbit: 6.5,
     phase: 0.42,
     tilt: 0.12,
+    spin: 0.04,
   },
   {
     name: "金星",
@@ -45,6 +50,7 @@ export const bodies: {
     orbit: 9.5,
     phase: 2.15,
     tilt: 0.06,
+    spin: -0.03,
   },
   {
     name: "地球",
@@ -56,6 +62,7 @@ export const bodies: {
     orbit: 13,
     phase: 3.42,
     tilt: -0.04,
+    spin: 0.55,
   },
   {
     name: "火星",
@@ -67,6 +74,7 @@ export const bodies: {
     orbit: 17.5,
     phase: 5.05,
     tilt: 0.08,
+    spin: 0.52,
   },
   {
     name: "木星",
@@ -78,6 +86,7 @@ export const bodies: {
     orbit: 28,
     phase: 0.36,
     tilt: 0.03,
+    spin: 1.2,
   },
   {
     name: "土星",
@@ -89,6 +98,8 @@ export const bodies: {
     orbit: 40,
     phase: 3.5,
     tilt: -0.05,
+    rings: 1,
+    spin: 1.1,
   },
   {
     name: "天王星",
@@ -100,6 +111,8 @@ export const bodies: {
     orbit: 53,
     phase: 5.12,
     tilt: 0.07,
+    rings: 2,
+    spin: -0.7,
   },
   {
     name: "海王星",
@@ -111,6 +124,7 @@ export const bodies: {
     orbit: 64,
     phase: 1.18,
     tilt: -0.06,
+    spin: 0.75,
   },
   {
     name: "月球",
@@ -123,6 +137,186 @@ export const bodies: {
     phase: 1.5,
     tilt: 0.09,
     parent: 3,
+    spin: 0.08,
+  },
+  {
+    name: "谷神星",
+    class: "矮行星",
+    mass: 0.0004,
+    rad: 0.04,
+    size: 0.28,
+    color: 0x9a9186,
+    orbit: 22.4,
+    phase: 1.12,
+    tilt: 0.18,
+    spin: 0.4,
+  },
+  {
+    name: "冥王星",
+    class: "矮行星",
+    mass: 0.0005,
+    rad: 0.045,
+    size: 0.3,
+    color: 0xc4b09a,
+    orbit: 78,
+    phase: 4.4,
+    tilt: 0.29,
+    spin: 0.12,
+  },
+  {
+    name: "阋神星",
+    class: "矮行星",
+    mass: 0.00045,
+    rad: 0.042,
+    size: 0.27,
+    color: 0xd8d2c8,
+    orbit: 94,
+    phase: 0.7,
+    tilt: 0.44,
+    spin: 0.1,
+  },
+  {
+    name: "哈雷彗星",
+    class: "彗星",
+    mass: 0.00002,
+    rad: 0.02,
+    size: 0.16,
+    color: 0xddeeff,
+    orbit: 16,
+    phase: 0.15,
+    tilt: 0.32,
+    ecc: 0.74,
+    spin: 0.2,
+  },
+  {
+    name: "火卫一",
+    class: "岩质卫星",
+    mass: 0.00002,
+    rad: 0.018,
+    size: 0.12,
+    color: 0x8d7b6a,
+    orbit: 0.2,
+    phase: 0.4,
+    tilt: 0.04,
+    parent: 4,
+    spin: 0.3,
+  },
+  {
+    name: "火卫二",
+    class: "岩质卫星",
+    mass: 0.00001,
+    rad: 0.014,
+    size: 0.1,
+    color: 0xa09080,
+    orbit: 0.28,
+    phase: 2.2,
+    tilt: 0.03,
+    parent: 4,
+    spin: 0.18,
+  },
+  {
+    name: "木卫一",
+    class: "火山卫星",
+    mass: 0.00008,
+    rad: 0.03,
+    size: 0.22,
+    color: 0xe0c15a,
+    orbit: 0.42,
+    phase: 0.8,
+    tilt: 0.02,
+    parent: 5,
+    spin: 0.22,
+  },
+  {
+    name: "木卫二",
+    class: "冰卫星",
+    mass: 0.00007,
+    rad: 0.028,
+    size: 0.2,
+    color: 0xd9cbb0,
+    orbit: 0.54,
+    phase: 2.4,
+    tilt: 0.02,
+    parent: 5,
+    spin: 0.16,
+  },
+  {
+    name: "木卫三",
+    class: "冰卫星",
+    mass: 0.00012,
+    rad: 0.034,
+    size: 0.26,
+    color: 0xb7b0a4,
+    orbit: 0.68,
+    phase: 4.1,
+    tilt: 0.03,
+    parent: 5,
+    spin: 0.12,
+  },
+  {
+    name: "木卫四",
+    class: "冰卫星",
+    mass: 0.0001,
+    rad: 0.032,
+    size: 0.24,
+    color: 0x8f8680,
+    orbit: 0.86,
+    phase: 5.5,
+    tilt: 0.03,
+    parent: 5,
+    spin: 0.1,
+  },
+  {
+    name: "土卫六",
+    class: "大气卫星",
+    mass: 0.00011,
+    rad: 0.033,
+    size: 0.25,
+    color: 0xd2a15a,
+    orbit: 0.92,
+    phase: 1.7,
+    tilt: 0.05,
+    parent: 6,
+    spin: 0.09,
+  },
+  {
+    name: "土卫二",
+    class: "冰卫星",
+    mass: 0.00003,
+    rad: 0.016,
+    size: 0.13,
+    color: 0xe8eef2,
+    orbit: 0.48,
+    phase: 3.3,
+    tilt: 0.04,
+    parent: 6,
+    spin: 0.2,
+  },
+  {
+    name: "海卫一",
+    class: "冰卫星",
+    mass: 0.00006,
+    rad: 0.026,
+    size: 0.18,
+    color: 0xc9b7c4,
+    orbit: 0.5,
+    phase: 0.9,
+    tilt: 0.4,
+    parent: 8,
+    spin: 0.11,
+  },
+  {
+    name: "冥卫一",
+    class: "冰卫星",
+    mass: 0.00004,
+    rad: 0.022,
+    size: 0.16,
+    color: 0xb9b3aa,
+    orbit: 0.22,
+    phase: 2.6,
+    tilt: 0.12,
+    parent: 11,
+    spin: 0.12,
   },
 ];
 export function design(a: Float32Array, u: () => number) {
@@ -138,6 +332,7 @@ export function design(a: Float32Array, u: () => number) {
     temp: number,
     parent = 0,
     ratio = 1,
+    ecc = 0,
   ) {
     const base = S * parent,
       angle = 0.88 + tilt,
@@ -145,11 +340,20 @@ export function design(a: Float32Array, u: () => number) {
       s = Math.sin(t),
       y = Math.cos(angle),
       z = Math.sin(angle);
-    const speed = d ? ratio * Math.sqrt((bodies[parent].mass + m) / d) : 0;
+    const e = Math.min(0.92, Math.max(0, ecc));
+    const radius = e ? (d * (1 + e)) / (1 + e * Math.cos(t)) : d;
+    const mu = bodies[parent].mass + m;
+    const sma = e ? d / (1 - e) : d;
+    const speed = radius
+      ? ratio *
+        (e
+          ? Math.sqrt(Math.max(0, mu * (2 / radius - 1 / sma)))
+          : Math.sqrt(mu / radius))
+      : 0;
     const pos: V = [
-      a[base] + d * c,
-      a[base + 1] + d * s * y,
-      a[base + 2] + d * s * z,
+      a[base] + radius * c,
+      a[base + 1] + radius * s * y,
+      a[base + 2] + radius * s * z,
     ];
     const vel: V = [
       a[base + 4] - speed * s,
@@ -182,6 +386,7 @@ export function design(a: Float32Array, u: () => number) {
       1,
       b.parent ?? 0,
       1,
+      b.ecc ?? 0,
     ),
   );
   for (let i = bodies.length; i < n; i++) {

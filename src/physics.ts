@@ -1,6 +1,8 @@
 import { majorCount } from "./system";
 import { compile } from "./rules/math";
 import { compact, dt, S, type State, clamp } from "./core";
+import { buildTree, thetaOf, treeForce } from "./gravity";
+import { burst, disrupt, evolveStar, forge, inspire, isStar, tideAccel } from "./stellar";
 const key = (x: number, y: number, z: number) => x + 65536 * y + 4294967296 * z;
 const bins = new Map<number, number>();
 let next = new Int32Array(0);
@@ -59,8 +61,11 @@ export function step(w: State, out: Float32Array) {
     h = r.verlet ? dt / 2 : 0;
   const local = r.life || r.repel || r.collision;
   const stars: number[] = [],
+    holes: number[] = [],
     samples: number[] = [],
     weights: number[] = [];
+  let tree = -1;
+  let theta = 0.68;
   const frozen = new Set<number>();
   let cell = Math.max(0.001, r.reach);
   if (local) {
@@ -69,6 +74,7 @@ export function step(w: State, out: Float32Array) {
   }
   for (let i = 0; i < N; i += S) {
     if (a[i + 19]) stars.push(i);
+    if (a[i + 19] === 2 && a[i + 3] > 0) holes.push(i);
     if (r.collision) cell = Math.max(cell, a[i + 7] * 2);
     for (let f of r.fields)
       if (
@@ -129,34 +135,41 @@ export function step(w: State, out: Float32Array) {
             collision(w, i, j, x, y, z, Math.sqrt(sq));
         }
     }
+  const budget = r.samples === 256 ? 256 : r.samples === 512 ? 512 : 64;
+  const exact = N <= budget * 8 * S;
+  const treeMode = !exact && !expr && r.power === 2 && !!r.G;
   if (r.G || r.formula) {
-    const budget = r.samples === 256 ? 256 : r.samples === 512 ? 512 : 64;
-    if (N <= budget * 8 * S) {
-      for (let j = 0; j < N; j += S) {
-        samples.push(j);
-        weights.push(1);
-      }
-    } else {
-      const prefix = majorCount(a);
-      for (let j = 0; j < prefix * S; j += S) {
-        samples.push(j);
-        weights.push(1);
-      }
-      for (let j of stars) {
-        if (j < prefix * S) continue;
-        samples.push(j);
-        weights.push(1);
-      }
-      const skip = prefix,
-        count = Math.min(budget, N / S - skip),
-        weight = (N / S - skip) / Math.max(1, count);
-      for (let j = 0; j < count; j++) {
-        const idx = (skip + Math.floor((j + 0.5) * weight)) * S;
-        if (!a[idx + 19]) {
-          samples.push(idx);
-          weights.push(weight);
+    if (exact || expr || r.power !== 2) {
+      if (exact) {
+        for (let j = 0; j < N; j += S) {
+          samples.push(j);
+          weights.push(1);
+        }
+      } else {
+        const prefix = majorCount(a);
+        for (let j = 0; j < prefix * S; j += S) {
+          samples.push(j);
+          weights.push(1);
+        }
+        for (let j of stars) {
+          if (j < prefix * S) continue;
+          samples.push(j);
+          weights.push(1);
+        }
+        const skip = prefix,
+          count = Math.min(budget, N / S - skip),
+          weight = (N / S - skip) / Math.max(1, count);
+        for (let j = 0; j < count; j++) {
+          const idx = (skip + Math.floor((j + 0.5) * weight)) * S;
+          if (!a[idx + 19]) {
+            samples.push(idx);
+            weights.push(weight);
+          }
         }
       }
+    } else if (treeMode) {
+      tree = buildTree(a);
+      theta = thetaOf(budget);
     }
   }
   out.set(a);
@@ -168,6 +181,12 @@ export function step(w: State, out: Float32Array) {
       ax = r.fx,
       ay = r.fy,
       az = r.fz;
+    if (treeMode) {
+      const [tx, ty, tz] = treeForce(tree, a, i, r.G, r.soft, theta, r.range);
+      ax += tx;
+      ay += ty;
+      az += tz;
+    }
     for (let p = 0; p < samples.length; p++) {
       let j = samples[p];
       if (i === j || !a[j + 3]) continue;
@@ -208,6 +227,106 @@ export function step(w: State, out: Float32Array) {
       ax += dx * f;
       ay += dy * f;
       az += dz * f;
+      // Paczynski–Wiita excess: stronger pull inside a few horizon radii,
+      // matching the CPU/GPU pair and leaving distant orbits Newtonian.
+      if (a[j + 19] === 2 && a[i + 19] === 2 && r.G > 0 && !expr) {
+        const [ix, iy, iz] = inspire(
+          dx,
+          dy,
+          dz,
+          a[i + 3],
+          a[j + 3],
+          a[j + 4] - a[i + 4],
+          a[j + 5] - a[i + 5],
+          a[j + 6] - a[i + 6],
+        );
+        ax += ix;
+        ay += iy;
+        az += iz;
+      }
+      if (
+        a[j + 19] === 2 &&
+        a[i + 19] !== 2 &&
+        r.G > 0 &&
+        !expr &&
+        r.power === 2
+      ) {
+        const dist = Math.sqrt(sq) || 1e-6;
+        const rs = 0.18 * a[j + 7];
+        const inner = Math.max(dist, rs + 0.04);
+        const extra =
+          r.G *
+          a[j + 3] *
+          weights[p] *
+          (1 / (inner - rs) ** 2 - 1 / (dist * dist));
+        if (extra > 0) {
+          ax += (dx / dist) * extra;
+          ay += (dy / dist) * extra;
+          az += (dz / dist) * extra;
+        }
+      }
+      if (a[j + 19] === 2 && isStar(a[i + 19]) && r.G > 0 && !expr) {
+        const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G);
+        ax += tx;
+        ay += ty;
+        az += tz;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < a[j + 7] * 14) a[i + 7] = Math.min(a[i + 7] * 1.0008, a[i + 19] === 27 ? 6 : 3.2);
+      }
+    }
+    if (treeMode) {
+      for (const j of holes) {
+        if (i === j || !a[j + 3]) continue;
+        let dx = a[j] - x,
+          dy = a[j + 1] - y,
+          dz = a[j + 2] - z,
+          sq = dx * dx + dy * dy + dz * dz;
+        if (r.range && sq > r.range * r.range) continue;
+        let d2 = sq + Math.max(1e-10, r.soft * r.soft);
+        let f = (r.G * a[j + 3]) / (d2 * Math.sqrt(d2));
+        ax += dx * f;
+        ay += dy * f;
+        az += dz * f;
+        if (a[i + 19] === 2) {
+          const [ix, iy, iz] = inspire(
+          dx,
+          dy,
+          dz,
+          a[i + 3],
+          a[j + 3],
+          a[j + 4] - a[i + 4],
+          a[j + 5] - a[i + 5],
+          a[j + 6] - a[i + 6],
+        );
+          ax += ix;
+          ay += iy;
+          az += iz;
+        } else {
+          const dist = Math.sqrt(sq) || 1e-6;
+          const rs = 0.18 * a[j + 7];
+          const inner = Math.max(dist, rs + 0.04);
+          const extra =
+            r.G * a[j + 3] * (1 / (inner - rs) ** 2 - 1 / (dist * dist));
+          if (extra > 0) {
+            ax += (dx / dist) * extra;
+            ay += (dy / dist) * extra;
+            az += (dz / dist) * extra;
+          }
+          if (!a[i + 19]) {
+            const q = Math.max(0, 1 - dist / Math.max(16, 12 * a[j + 7]));
+            const k = (r.accretion ?? 0.28) * q * q;
+            ax += (a[j + 4] - a[i + 4]) * k;
+            ay += (a[j + 5] - a[i + 5]) * k;
+            az += (a[j + 6] - a[i + 6]) * k;
+          }
+          if (isStar(a[i + 19])) {
+            const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G);
+            ax += tx;
+            ay += ty;
+            az += tz;
+          }
+        }
+      }
     }
     if (r.life || r.repel) {
       const id = key(
@@ -258,6 +377,56 @@ export function step(w: State, out: Float32Array) {
         az += (u * dy - v * dx) * k;
       }
     }
+    if (r.coulomb && a[i + 12]) {
+      const stride = N > 2048 * S ? Math.max(1, Math.ceil(N / (S * 512))) : 1;
+      for (let j = 0; j < N; j += S * stride) {
+        if (i === j || !a[j + 3] || !a[j + 12]) continue;
+        const dx = a[j] - x,
+          dy = a[j + 1] - y,
+          dz = a[j + 2] - z;
+        const sq = dx * dx + dy * dy + dz * dz;
+        if (r.range && sq > r.range * r.range) continue;
+        const d2 = sq + Math.max(1e-10, r.soft * r.soft);
+        const f =
+          (-r.coulomb * a[i + 12] * a[j + 12] * stride) / (d2 * Math.sqrt(d2));
+        ax += dx * f;
+        ay += dy * f;
+        az += dz * f;
+      }
+    }
+    if (r.jets) {
+      for (const j of stars) {
+        if (a[j + 19] !== 30 || j === i || !a[j + 3]) continue;
+        const dx = x - a[j],
+          dy = y - a[j + 1],
+          dz = z - a[j + 2];
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < 0.04 || dist > 9) continue;
+        let ux = a[j + 4],
+          uy = a[j + 5],
+          uz = a[j + 6];
+        const spin = Math.hypot(ux, uy, uz);
+        if (spin < 0.05) {
+          ux = 0;
+          uy = 1;
+          uz = 0;
+        } else {
+          ux /= spin;
+          uy /= spin;
+          uz /= spin;
+        }
+        const along = dx * ux + dy * uy + dz * uz;
+        const rx = dx - ux * along,
+          ry = dy - uy * along,
+          rz = dz - uz * along;
+        if (Math.hypot(rx, ry, rz) > 0.28 + 0.16 * Math.abs(along)) continue;
+        const push =
+          r.jets * 7 * (1 - Math.abs(along) / 9) * (along >= 0 ? 1 : -1);
+        ax += ux * push;
+        ay += uy * push;
+        az += uz * push;
+      }
+    }
     const limit = r.limit,
       l = r.size;
     let vx = (a[i + 4] + dt * ax) * drag,
@@ -299,7 +468,9 @@ export function step(w: State, out: Float32Array) {
         }
       }
     }
+    out[i + 7] = a[i + 7];
     out[i + 14] = a[i + 14] + dt;
+    evolveStar(out, i);
   }
   w.tick++;
   w.data = out;
@@ -315,4 +486,7 @@ export function advance(w: State, n: number) {
     tmp = old;
   }
   compact(w);
+  disrupt(w);
+  burst(w);
+  forge(w);
 }

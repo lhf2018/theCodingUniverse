@@ -11,7 +11,11 @@ export class Engine {
     ? create(3)
     : new URLSearchParams(location.search).has("system")
       ? create(SYSTEM, location.search.includes("dense") ? 100000 : 20000)
-      : create();
+      : new URLSearchParams(location.search).has("compact")
+        ? create(11)
+        : new URLSearchParams(location.search).has("merger")
+          ? create(12)
+          : create();
   rendererName = rendererName();
   get profile() {
     return this.w.r.samples ?? 64;
@@ -109,8 +113,8 @@ export class Engine {
       : this.backend === this.cpu
         ? this.w.r.life
           ? "空间哈希"
-          : "分层采样"
-        : "分层采样引力";
+          : "Barnes–Hut"
+        : "Barnes–Hut 引力";
   }
   act(fn: () => void | Promise<void>, edit = false) {
     this.actions.push({ fn, edit });
@@ -146,9 +150,17 @@ export class Engine {
     this.busy = true;
     try {
       const pending = this.actions.splice(0);
+      if (this.gpu?.lost) {
+        this.gpu = await setup(this.gc);
+        this.gpu?.reset();
+      }
       const sample = now - this.sample > 400 && this.play;
       if ((sample || pending.length) && !this.gpu?.lost)
         await this.backend.sync(this.w);
+      if (this.backend === this.gpu && this.gpu?.pollForge(this.w)) {
+        this.countHoles();
+        this.gpu.reset();
+      }
       for (let { fn, edit } of pending) {
         await fn();
         if (edit) {
@@ -180,7 +192,7 @@ export class Engine {
           ? this.w.r.formula
             ? 1
             : Math.max(1, Math.floor(75 / Math.max(1, this.cpuStepMs)))
-          : 16;
+          : 4;
       let n = Math.min(Math.floor(this.debt / dt), 16, budget);
       if (n > 0 && this.play) {
         this.debt -= n * dt;

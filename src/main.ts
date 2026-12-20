@@ -1,5 +1,6 @@
 import { SYSTEM, bodies } from "./system";
 import { surfaces } from "./renderer/system";
+import { holes } from "./renderer/holes";
 import { library } from "./evolution/library";
 import { storage } from "./storage";
 import { timeline } from "./timeline";
@@ -22,10 +23,14 @@ import {
   select,
 } from "./ui";
 import { overlay, layers } from "./overlay";
+import { applyShare, applyShareCamera, readShare } from "./share";
+import { showTour } from "./tour";
 import { S, dt } from "./core";
 layout();
 const e = new Engine($("world")),
   t = new Tools(e);
+const shared = readShare();
+if (shared) applyShare(e, shared);
 if (innerWidth < 900) document.body.classList.add("shut");
 const draw = overlay(t),
   history = timeline(e),
@@ -158,10 +163,10 @@ click("monitor", () => {
       select(
         "引力精度",
         "quality",
-        ["标准 · 64 个样本", "高精度 · 256 个样本", "极高精度 · 512 个样本"],
+        ["标准 · 开角较大", "高精度 · 开角适中", "极高精度 · 开角较小"],
         [64, 256, 512].indexOf(e.profile),
       ) +
-      '<p>主要天体单独计算。提高样本数会增加计算开销。百万粒子建议先用标准档。</p><button id="dense">以 10 万粒子重启当前实验</button>',
+      '<p>粒子较少时仍做精确两两计算。规模变大后改用 Barnes–Hut 树，提高精度会收紧开角。百万粒子建议先用标准档。</p><button id="dense">以 10 万粒子重启当前实验</button>',
   );
   $("device").textContent = e.gpu?.adapter || "未启用";
   $("graphics").textContent = e.rendererName || "浏览器未提供名称";
@@ -224,7 +229,7 @@ click("system", () => {
 click("help", () =>
   popup(
     "操作指南",
-    "<p>V 切换自由飞行，左拖转头，按住 W 前进、S 后退、A 左移、D 右移，Q 下降、E 上升。Shift 加速。右拖平移。</p><p>单击检查粒子，双击追踪，F 聚焦，R 复位。选择画笔后用 Alt + 滚轮调节深度。</p><p>空格暂停或继续 · H 隐藏界面 · Esc 返回观察</p>",
+    "<p>V 切换自由飞行，左拖转头，按住 W 前进、S 后退、A 左移、D 右移，Q 下降、E 上升。Shift 加速。右拖平移。</p><p>单击检查粒子，双击追踪，F 聚焦，R 复位。选择画笔后用 Alt + 滚轮调节深度。</p><p>引力工具放下吸引或排斥源。旋涡工具让圆圈里的粒子绕轴转动。</p><p>空格暂停或继续 · H 隐藏界面 · Esc 返回观察</p>",
   ),
 );
 const two = (x: number) => String(Math.floor(x)).padStart(2, "0");
@@ -294,9 +299,11 @@ e.frameHook = () => {
       " MB</p>";
 };
 const capture = storage(e, history.restore),
-  surface = surfaces();
+  surface = surfaces(),
+  sink = holes();
 e.after = () => {
   surface(e.w, e.cam);
+  sink(e.w, e.cam);
   draw();
   history.frame();
   capture();
@@ -309,6 +316,7 @@ e.update = () => {
     if (lastPreset === SYSTEM || e.w.preset === SYSTEM)
       layers.grid = e.w.preset !== SYSTEM;
     lastPreset = e.w.preset;
+    showTour(e.w.preset);
   }
   seed = e.w.seed;
   t.ids.clear();
@@ -329,6 +337,7 @@ e.update();
 $("backend").textContent = "初始化中";
 $<HTMLButtonElement>("monitor").disabled = true;
 e.init().then(() => {
+  if (shared) applyShareCamera(e, shared);
   $("backend").textContent = e.backend.label;
   $<HTMLButtonElement>("monitor").disabled = false;
   if (import.meta.env.DEV) Object.assign(window, { sim: e, tool: t });

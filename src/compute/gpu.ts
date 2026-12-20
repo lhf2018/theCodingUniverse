@@ -5,11 +5,24 @@ import { S, compact } from "../core";
 import type { Camera } from "../renderer/camera";
 import { encode } from "../rules/math";
 import step from "./step.wgsl?raw";
+import tree from "./tree.wgsl?raw";
+import { burst, disrupt, forge } from "../stellar";
 import draw from "./draw.wgsl?raw";
 import prep from "./prep.wgsl?raw";
 import local from "./local.wgsl?raw";
 
 const HEADER = 32;
+const TREE_LEAVES = 2097152;
+const TREE_NODES = 2396745;
+const TREE_INTERNAL = 299593;
+const TREE_LIST = 262144;
+const TREE_SCRATCH =
+  1 +
+  TREE_LEAVES +
+  TREE_INTERNAL +
+  2 * (1 + TREE_LIST) +
+  2 * (1 + TREE_INTERNAL) +
+  1;
 function tableSize(n: number) {
   let size = 1024;
   while (size < Math.max(1024, n * 2)) size *= 2;
@@ -25,6 +38,54 @@ export class GPU implements Backend {
   clock: GPUComputePipeline;
   hash: GPUComputePipeline;
   collide: GPUComputePipeline;
+  treeMeasure: GPUComputePipeline;
+  treeMeasurePartial: GPUComputePipeline;
+  treeClear: GPUComputePipeline;
+  treeClearUsed: GPUComputePipeline;
+  treeClearLive: GPUComputePipeline;
+  treeResetOcc: GPUComputePipeline;
+  treeInsert: GPUComputePipeline;
+  treeLeaves: GPUComputePipeline;
+  treeCollectLeaves: GPUComputePipeline;
+  treeCollectA: GPUComputePipeline;
+  treeCollectB: GPUComputePipeline;
+  treeReduceA: GPUComputePipeline;
+  treeReduceB: GPUComputePipeline;
+  treePrefixCount: GPUComputePipeline;
+  treePrefixBlocks: GPUComputePipeline;
+  treePrefixBlockScan: GPUComputePipeline;
+  treePrefixApply: GPUComputePipeline;
+  treeScatter: GPUComputePipeline;
+  treeRanges: GPUComputePipeline;
+  treeAtoms: GPUBuffer;
+  treeNodes: GPUBuffer;
+  treeHeads: GPUBuffer;
+  treeLinks: GPUBuffer;
+  treeBounds: GPUBuffer;
+  treeOcc: GPUBuffer;
+  treeSorted: GPUBuffer;
+  treeSortedId: GPUBuffer;
+  treeStarts: GPUBuffer;
+  treeCursor: GPUBuffer;
+  treeScan: GPUBuffer;
+  treeScanTmp: GPUBuffer;
+  treePartial: GPUBuffer;
+  treeBlocks: GPUBuffer;
+  treeBinds: GPUBindGroup[] = [];
+  private treePrimed = false;
+  private treeSpan = 0;
+  private forgeWorker?: Worker;
+  private forgeBusy = false;
+  private forgeToken = 0;
+  private forgeBase?: Float32Array;
+  private forgeDone?: {
+    data: Float32Array;
+    next: number;
+    made: number;
+    token: number;
+  };
+  private packedParams?: GPUBuffer;
+  private packedSize = 0;
   private tally: GPUBuffer;
   pendingCaptures = 0;
   pendingHits = 0;
@@ -80,10 +141,27 @@ export class GPU implements Backend {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.holes = d.createBuffer({ size: 4, usage: storage });
-    this.drawHoles = d.createBuffer({ size: 68, usage: storage });
+    this.drawHoles = d.createBuffer({ size: 256, usage: storage });
     this.links = d.createBuffer({ size: 4, usage: storage });
     this.grid = d.createBuffer({ size: 16, usage: storage });
     this.meta = d.createBuffer({ size: 16, usage: storage });
+    this.treeAtoms = d.createBuffer({ size: TREE_LEAVES * 32, usage: storage });
+    this.treeNodes = d.createBuffer({ size: TREE_NODES * 32, usage: storage });
+    this.treeHeads = d.createBuffer({ size: TREE_LEAVES * 4, usage: storage });
+    this.treeLinks = d.createBuffer({ size: 4, usage: storage });
+    this.treeBounds = d.createBuffer({ size: 16, usage: storage });
+    this.treeOcc = d.createBuffer({
+      size: TREE_SCRATCH * 4,
+      usage: storage,
+    });
+    this.treeSorted = d.createBuffer({ size: 80, usage: storage });
+    this.treeSortedId = d.createBuffer({ size: 4, usage: storage });
+    this.treeStarts = d.createBuffer({ size: TREE_LEAVES * 4, usage: storage });
+    this.treeCursor = d.createBuffer({ size: TREE_LEAVES * 4, usage: storage });
+    this.treeScan = d.createBuffer({ size: 4096, usage: storage });
+    this.treeScanTmp = d.createBuffer({ size: 4096, usage: storage });
+    this.treePartial = d.createBuffer({ size: 256, usage: storage });
+    this.treeBlocks = d.createBuffer({ size: 64, usage: storage });
     const pipe = (code: string, entryPoint: string) =>
       d.createComputePipeline({
         layout: "auto",
@@ -95,6 +173,50 @@ export class GPU implements Backend {
     this.capture = pipe(accrete, "capture");
     this.hash = pipe(local, "hash");
     this.collide = pipe(local, "collide");
+    const treeModule = d.createShaderModule({ code: tree });
+    const treeLayout = d.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 11, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 14, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+      ],
+    });
+    const treePipe = (entryPoint: string) =>
+      d.createComputePipeline({
+        layout: d.createPipelineLayout({ bindGroupLayouts: [treeLayout] }),
+        compute: { module: treeModule, entryPoint },
+      });
+    this.treeMeasure = treePipe("measure");
+    this.treeMeasurePartial = treePipe("measurePartial");
+    this.treeClear = treePipe("clear");
+    this.treeClearUsed = treePipe("clearUsed");
+    this.treeClearLive = treePipe("clearLive");
+    this.treeResetOcc = treePipe("resetOcc");
+    this.treeInsert = treePipe("insert");
+    this.treeLeaves = treePipe("leaves");
+    this.treeCollectLeaves = treePipe("collectLeaves");
+    this.treeCollectA = treePipe("collectA");
+    this.treeCollectB = treePipe("collectB");
+    this.treeReduceA = treePipe("reduceA");
+    this.treeReduceB = treePipe("reduceB");
+    this.treePrefixCount = treePipe("prefixCount");
+    this.treePrefixBlocks = treePipe("prefixBlocks");
+    this.treePrefixBlockScan = treePipe("prefixBlockScan");
+    this.treePrefixApply = treePipe("prefixApply");
+    this.treeScatter = treePipe("scatter");
+    this.treeRanges = treePipe("ranges");
     let module = d.createShaderModule({ code: draw });
     let add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one" };
     this.stars = d.createRenderPipeline({
@@ -112,11 +234,55 @@ export class GPU implements Backend {
       vertex: { module, entryPoint: "quad" },
       fragment: { module, entryPoint: "tone", targets: [{ format }] },
     });
+    this.primeTree();
+  }
+  private primeTree() {
+    if (this.treePrimed || !this.treeBinds[0]) return;
+    const encoder = this.d.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.treeClear);
+    pass.setBindGroup(0, this.treeBinds[0]);
+    pass.dispatchWorkgroups(Math.ceil(Math.max(TREE_NODES, TREE_SCRATCH) / 128));
+    pass.end();
+    this.d.queue.submit([encoder.finish()]);
+    this.treePrimed = true;
+    this.treeSpan = 0;
+  }
+  private treeBind(buffer: GPUBuffer, size: number) {
+    return this.d.createBindGroup({
+      layout: this.treeInsert.getBindGroupLayout(0),
+      entries: [
+        buffer,
+        this.treeAtoms,
+        this.treeNodes,
+        this.treeHeads,
+        this.treeLinks,
+        this.treeBounds,
+        this.treeOcc,
+        this.treeSorted,
+        this.treeSortedId,
+        this.treeStarts,
+        this.treeCursor,
+        this.treeScan,
+        this.treeScanTmp,
+        this.treePartial,
+        this.treeBlocks,
+      ].map((item, binding) => ({
+        binding,
+        resource: {
+          buffer: item,
+          size: item === buffer ? size : item.size,
+        },
+      })),
+    });
   }
   reset() {
     this.pendingCaptures = 0;
     this.pendingHits = 0;
     this.dirty = true;
+    this.forgeToken++;
+    this.forgeDone = undefined;
+    this.forgeBase = undefined;
   }
   private ensureParams(bytes: number) {
     if (bytes <= this.paramBytes) return;
@@ -126,7 +292,6 @@ export class GPU implements Backend {
       size: this.paramBytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    this.boundSize = 0;
   }
   private bind(
     pipeline: GPUComputePipeline | GPURenderPipeline,
@@ -149,43 +314,83 @@ export class GPU implements Backend {
       size = w.data.byteLength,
       n = w.data.length / S,
       table = tableSize(n);
-    if (this.boundSize !== size || this.table !== table) {
-      this.boundSize = size;
-      this.table = table;
-      if (
-        !this.pair[0] ||
-        this.pair[0].size < size ||
-        this.pair[0].size > Math.max(8e6, size * 4)
-      ) {
-        this.pair.forEach((b) => b.destroy());
-        this.read?.destroy();
-        this.pair = [0, 1].map(() =>
-          d.createBuffer({
-            size,
-            usage:
-              GPUBufferUsage.STORAGE |
-              GPUBufferUsage.COPY_DST |
-              GPUBufferUsage.COPY_SRC,
-          }),
-        );
-        this.read = d.createBuffer({
+    const storage =
+      GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+    let grew = false;
+    if (
+      !this.pair[0] ||
+      this.pair[0].size < size ||
+      this.pair[0].size > Math.max(8e6, size * 4)
+    ) {
+      this.pair.forEach((b) => b.destroy());
+      this.read?.destroy();
+      this.pair = [0, 1].map(() =>
+        d.createBuffer({
           size,
-          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-        });
-      }
-      const storage =
-        GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+          usage:
+            GPUBufferUsage.STORAGE |
+            GPUBufferUsage.COPY_DST |
+            GPUBufferUsage.COPY_SRC,
+        }),
+      );
+      this.read = d.createBuffer({
+        size,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      grew = true;
+    }
+    const indexBytes = Math.max(4, n * 4);
+    if (this.holes.size < indexBytes) {
       this.holes.destroy();
       this.links.destroy();
+      this.treeLinks.destroy();
+      this.holes = d.createBuffer({ size: indexBytes, usage: storage });
+      this.links = d.createBuffer({ size: indexBytes, usage: storage });
+      this.treeLinks = d.createBuffer({ size: indexBytes, usage: storage });
+      grew = true;
+    }
+    if (this.grid.size < table * 16) {
       this.grid.destroy();
-      this.drawHoles.destroy();
-      this.holes = d.createBuffer({ size: Math.max(4, n * 4), usage: storage });
-      this.links = d.createBuffer({ size: Math.max(4, n * 4), usage: storage });
       this.grid = d.createBuffer({ size: table * 16, usage: storage });
-      this.drawHoles = d.createBuffer({
-        size: Math.max(68, (1 + Math.min(n, 256)) * 4),
+      grew = true;
+    }
+    const holeBytes = Math.max(256, (2 + Math.min(n, 256)) * 4);
+    if (this.drawHoles.size < holeBytes) {
+      this.drawHoles.destroy();
+      this.drawHoles = d.createBuffer({ size: holeBytes, usage: storage });
+      grew = true;
+    }
+    if (this.treeSorted.size < size) {
+      this.treeSorted.destroy();
+      this.treeSortedId.destroy();
+      this.treeSorted = d.createBuffer({ size, usage: storage });
+      this.treeSortedId = d.createBuffer({
+        size: Math.max(4, n * 4),
         usage: storage,
       });
+      grew = true;
+    }
+    const scanBytes = Math.max(4096, n * 4);
+    if (this.treeScan.size < scanBytes) {
+      this.treeScan.destroy();
+      this.treeScanTmp.destroy();
+      this.treePartial.destroy();
+      this.treeBlocks.destroy();
+      this.treeScan = d.createBuffer({ size: scanBytes, usage: storage });
+      this.treeScanTmp = d.createBuffer({ size: scanBytes, usage: storage });
+      this.treePartial = d.createBuffer({
+        size: Math.max(256, Math.ceil(n / 128) * 32),
+        usage: storage,
+      });
+      this.treeBlocks = d.createBuffer({
+        size: Math.max(64, Math.ceil(n / 256) * 4),
+        usage: storage,
+      });
+      grew = true;
+    }
+    if (this.boundSize !== size || this.table !== table || grew || !this.stages[0]) {
+      this.boundSize = size;
+      this.table = table;
       this.stages = this.pair.map((b, i) =>
         this.bind(
           this.compute,
@@ -198,10 +403,15 @@ export class GPU implements Backend {
             this.holes,
             this.tally,
             this.meta,
+            this.treeNodes,
+            this.treeBounds,
+            this.treeSorted,
+            this.treeSortedId,
           ],
           size,
         ),
       );
+      this.treeBinds = this.pair.map((b) => this.treeBind(b, size));
       this.sinks = this.pair.map((b) =>
         this.bind(this.capture, [b, this.params, this.tally, this.holes], size),
       );
@@ -292,14 +502,28 @@ export class GPU implements Backend {
       w.tick,
       r.A,
       r.B,
+      0,
+      r.coulomb ?? 0,
+      r.forge ?? 0,
+      r.jets ?? 1,
     ]);
+    const count = w.data.length / S;
+    const samples = r.samples === 512 ? 512 : r.samples === 256 ? 256 : 64;
+    data[28] =
+      count > samples * 8 && !r.formula && r.power === 2 && r.G !== 0 ? 1 : 0;
     data.set(fields, HEADER);
     data.set(stars, HEADER + fields.length);
     data.set(r.matrix, HEADER + fields.length + stars.length);
     data.set(this.encoded, HEADER + fields.length + stars.length + 36);
     this.ensureParams(data.byteLength);
-    if (this.stages[0] && this.params) {
+    if (
+      this.stages[0] &&
+      this.params &&
+      (this.packedParams !== this.params || this.packedSize !== w.data.byteLength)
+    ) {
       const size = w.data.byteLength;
+      this.packedParams = this.params;
+      this.packedSize = size;
       this.stages = this.pair.map((b, i) =>
         this.bind(
           this.compute,
@@ -312,10 +536,15 @@ export class GPU implements Backend {
             this.holes,
             this.tally,
             this.meta,
+            this.treeNodes,
+            this.treeBounds,
+            this.treeSorted,
+            this.treeSortedId,
           ],
           size,
         ),
       );
+      this.treeBinds = this.pair.map((b) => this.treeBind(b, size));
       this.sinks = this.pair.map((b) =>
         this.bind(this.capture, [b, this.params, this.tally, this.holes], size),
       );
@@ -350,9 +579,16 @@ export class GPU implements Backend {
   }
   private uploadDrawHoles(w: State) {
     const ids = holeIndices(w.data).slice(0, 16);
-    const packed = new Uint32Array(1 + ids.length);
+    const planets: number[] = [];
+    if (w.preset === SYSTEM)
+      for (let i = 0; i < Math.min(w.data.length, 32 * S); i += S)
+        if (w.data[i + 19] >= 3 && w.data[i + 19] <= 26 && w.data[i + 3] > 0)
+          planets.push(i / S);
+    const packed = new Uint32Array(2 + ids.length + planets.length);
     packed[0] = ids.length;
     packed.set(ids, 1);
+    packed[1 + ids.length] = planets.length;
+    packed.set(planets, 2 + ids.length);
     this.d.queue.writeBuffer(this.drawHoles, 0, packed);
   }
   async run(w: State, n: number) {
@@ -366,7 +602,13 @@ export class GPU implements Backend {
     d.queue.writeBuffer(this.tally, 0, new Uint32Array([0, 0, 0, 0]));
     const encoder = d.createCommandEncoder();
     let pass = encoder.beginComputePass();
-    const groups = Math.ceil(w.data.length / S / 128);
+    const live = w.data.length / S;
+    const groups = Math.ceil(live / 128);
+    this.treeSpan = Math.max(this.treeSpan, live);
+    const clearGroups = Math.ceil(this.treeSpan / 128);
+    const liveGroups = Math.ceil(
+      Math.min(TREE_INTERNAL, this.treeSpan * 7) / 128,
+    );
     for (let i = 0; i < n; i++) {
       pass.setPipeline(this.preparePass);
       pass.setBindGroup(0, this.preps[this.active]);
@@ -375,6 +617,92 @@ export class GPU implements Backend {
         pass.setPipeline(this.capture);
         pass.setBindGroup(0, this.sinks[this.active]);
         pass.dispatchWorkgroups(1);
+      }
+      if (w.r.G !== 0 && w.r.formula === "" && w.r.power === 2 && w.data.length / S > (w.r.samples === 512 ? 512 : w.r.samples === 256 ? 256 : 64) * 8) {
+        if (!this.treePrimed) this.primeTree();
+        const bind = this.treeBinds[this.active];
+        const scanGroups = Math.ceil(Math.max(1, live) / 256);
+        pass.setPipeline(this.treeMeasurePartial);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeMeasure);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(this.treeClearUsed);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(clearGroups);
+        pass.setPipeline(this.treeClearLive);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(liveGroups);
+        pass.setPipeline(this.treeResetOcc);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(this.treeInsert);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeLeaves);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treePrefixCount);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(scanGroups);
+        pass.setPipeline(this.treePrefixBlocks);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(scanGroups);
+        pass.setPipeline(this.treePrefixBlockScan);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(this.treePrefixApply);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(scanGroups);
+        pass.setPipeline(this.treeScatter);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeRanges);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(clearGroups);
+        pass.setPipeline(this.treeCollectLeaves);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(clearGroups);
+        pass.setPipeline(this.treeReduceA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeCollectB);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(this.treeReduceA);
+        pass.setBindGroup(0, bind);
+        pass.dispatchWorkgroups(groups);
       }
       if (local) {
         pass.setPipeline(this.hash);
@@ -395,12 +723,9 @@ export class GPU implements Backend {
       pass.dispatchWorkgroups(1);
     }
     pass.end();
-    const full =
-      holes && w.data.byteLength <= 32768 * S * 4
-        ? w.data.byteLength
-        : 0;
-    const bytes = full
-      ? full
+    const holeIds = holes ? holeIndices(w.data).slice(0, 16) : [];
+    const bytes = holeIds.length
+      ? holeIds.length * S * 4
       : w.preset === SYSTEM
         ? Math.min(major, 32) * S * 4
         : 0;
@@ -410,7 +735,17 @@ export class GPU implements Backend {
         size: 32768 * S * 4 + 16,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-      if (bytes)
+      if (holeIds.length)
+        holeIds.forEach((id, i) =>
+          encoder.copyBufferToBuffer(
+            this.pair[this.active],
+            id * S * 4,
+            this.primaries!,
+            i * S * 4,
+            S * 4,
+          ),
+        );
+      else if (bytes)
         encoder.copyBufferToBuffer(
           this.pair[this.active],
           0,
@@ -427,7 +762,12 @@ export class GPU implements Backend {
       const mapSize = bytes + extra;
       await small.mapAsync(GPUMapMode.READ, 0, mapSize);
       const data = small.getMappedRange(0, mapSize);
-      if (bytes) w.data.set(new Float32Array(data, 0, bytes / 4));
+      if (holeIds.length) {
+        const src = new Float32Array(data, 0, holeIds.length * S);
+        holeIds.forEach((id, i) =>
+          w.data.set(src.subarray(i * S, i * S + S), id * S),
+        );
+      } else if (bytes) w.data.set(new Float32Array(data, 0, bytes / 4));
       const counts = new Uint32Array(data, bytes, 4);
       this.pendingCaptures += counts[0];
       this.pendingHits += counts[1];
@@ -436,8 +776,79 @@ export class GPU implements Backend {
       if (bad) throw Error("公式出现无效数值，检查除零和函数定义域");
     } else await d.queue.onSubmittedWorkDone();
   }
+  private startForge(w: State) {
+    if ((w.r.forge ?? 0) <= 0 || this.forgeBusy) return;
+    const worker = (this.forgeWorker ??= new Worker(
+      new URL("../forge.worker.ts", import.meta.url),
+      { type: "module" },
+    ));
+    const data = w.data.slice();
+    const token = this.forgeToken;
+    this.forgeBusy = true;
+    this.forgeBase = data.slice();
+    worker.onmessage = ({ data: msg }) => {
+      this.forgeBusy = false;
+      if (typeof msg === "string" || token !== this.forgeToken) return;
+      this.forgeDone = { ...msg, token };
+    };
+    worker.onerror = () => {
+      this.forgeBusy = false;
+    };
+    worker.postMessage(
+      { data, next: w.next, r: { forge: w.r.forge } },
+      [data.buffer],
+    );
+  }
+  pollForge(w: State) {
+    const done = this.forgeDone,
+      base = this.forgeBase;
+    if (!done || !base || done.token !== this.forgeToken) return 0;
+    this.forgeDone = undefined;
+    this.forgeBase = undefined;
+    if (!done.made) return 0;
+    const before = new Map<number, number>();
+    for (let i = 0; i < base.length; i += S) before.set(base[i + 15], i);
+    const after = new Map<number, number>();
+    for (let i = 0; i < done.data.length; i += S)
+      after.set(done.data[i + 15], i);
+    let changed = 0;
+    for (let i = 0; i < w.data.length; i += S) {
+      const id = w.data[i + 15],
+        src = before.get(id);
+      if (src === undefined) continue;
+      const dest = after.get(id);
+      if (dest === undefined) {
+        w.data[i + 3] = 0;
+        changed++;
+        continue;
+      }
+      if (
+        done.data[dest + 3] === base[src + 3] &&
+        done.data[dest + 19] === base[src + 19]
+      )
+        continue;
+      w.data[i + 3] = done.data[dest + 3];
+      w.data[i + 4] = done.data[dest + 4];
+      w.data[i + 5] = done.data[dest + 5];
+      w.data[i + 6] = done.data[dest + 6];
+      w.data[i + 7] = done.data[dest + 7];
+      w.data[i + 13] = done.data[dest + 13];
+      w.data[i + 16] = done.data[dest + 16];
+      w.data[i + 17] = done.data[dest + 17];
+      w.data[i + 18] = done.data[dest + 18];
+      w.data[i + 19] = done.data[dest + 19];
+      changed++;
+    }
+    if (changed) {
+      compact(w);
+      w.next = Math.max(w.next, done.next);
+      this.reset();
+    }
+    return changed ? done.made : 0;
+  }
   async sync(w: State) {
-    if (this.dirty || !this.read) return;
+    if (this.dirty || !this.read || !this.boundSize) return;
+    if (this.boundSize !== w.data.byteLength) return;
     const read = this.read,
       encoder = this.d.createCommandEncoder();
     encoder.copyBufferToBuffer(
@@ -449,10 +860,12 @@ export class GPU implements Backend {
     );
     this.d.queue.submit([encoder.finish()]);
     await read.mapAsync(GPUMapMode.READ, 0, this.boundSize);
-    w.data.set(new Float32Array(read.getMappedRange(0, this.boundSize)));
+    const incoming = new Float32Array(read.getMappedRange(0, this.boundSize));
+    w.data.set(incoming);
     read.unmap();
     const removed = compact(w);
-    if (removed) {
+    const torn = disrupt(w) + burst(w) + this.pollForge(w);
+    if (removed || torn) {
       w.hits += this.pendingHits;
       w.captured = (w.captured ?? 0) + this.pendingCaptures;
       this.reset();
@@ -462,6 +875,7 @@ export class GPU implements Backend {
       this.pendingHits = 0;
       this.pendingCaptures = 0;
     }
+    this.startForge(w);
   }
   draw(w: State, cam: Camera, heat: number) {
     this.prepare(w);

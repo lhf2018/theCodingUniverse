@@ -59,6 +59,22 @@ export function measure(w: State) {
       )
     )
       groups++;
+  let lx = 0,
+    ly = 0,
+    lz = 0;
+  const cx = x / (mass || 1),
+    cy = y / (mass || 1),
+    cz = z / (mass || 1);
+  for (let i = 0; i < a.length; i += S) {
+    const m = a[i + 3];
+    const rx = a[i] - cx,
+      ry = a[i + 1] - cy,
+      rz = a[i + 2] - cz;
+    lx += m * (ry * a[i + 6] - rz * a[i + 5]);
+    ly += m * (rz * a[i + 4] - rx * a[i + 6]);
+    lz += m * (rx * a[i + 5] - ry * a[i + 4]);
+  }
+  const L = Math.hypot(lx, ly, lz);
   let potential = 0;
   if (
     r.power !== 2 ||
@@ -110,10 +126,12 @@ export function measure(w: State) {
     types,
     groups,
     potential,
+    L,
   };
 }
 export function analytics(e: Engine, t: Tools) {
   const history: number[] = [];
+  const spin: number[] = [];
   const row = (s: string, v: string) =>
     '<div class="row">' + s + "<em>" + v + "</em></div>";
   click("detail", () => {
@@ -126,20 +144,31 @@ export function analytics(e: Engine, t: Tools) {
       s = measure(w),
       n = w.data.length / S,
       approx = n > 512 ? "≈ " : "";
-    if (w.tick < last) history.length = 0;
-    if (last !== w.tick) history.push(s.K);
+    if (w.tick < last) {
+      history.length = 0;
+      spin.length = 0;
+    }
+    if (last !== w.tick) {
+      history.push(s.K);
+      spin.push(s.L);
+    }
     if (history.length > 80) history.shift();
+    if (spin.length > 80) spin.shift();
     last = w.tick;
-    const low = Math.min(...history),
-      high = Math.max(...history);
-    let pts = history
-      .map((v, i) =>
-        [
-          (i * 250) / Math.max(1, history.length - 1),
-          45 - (40 * (v - low)) / (high - low || 1),
-        ].join(","),
-      )
-      .join(" ");
+    const curve = (list: number[]) => {
+      const lo = Math.min(...list),
+        hi = Math.max(...list);
+      return list
+        .map((v, i) =>
+          [
+            (i * 250) / Math.max(1, list.length - 1),
+            45 - (40 * (v - lo)) / (hi - lo || 1),
+          ].join(","),
+        )
+        .join(" ");
+    };
+    let pts = curve(history);
+    const turns = curve(spin);
     $("readings").innerHTML =
       row("总质量", fmt(s.mass)) +
       row("平均速度", fmt(s.avg) + " u/s") +
@@ -148,7 +177,9 @@ export function analytics(e: Engine, t: Tools) {
       pts +
       ' 250,52"/><polyline fill="none" stroke-width="1.4" stroke="#62dcec" points="' +
       pts +
-      '"/></svg>';
+      '"/></svg><svg viewBox="0 0 250 52" preserveAspectRatio="none"><polyline fill="none" stroke-width="1.4" stroke="#f0b36a" points="' +
+      turns +
+      '"/></svg><small>上图动能，下图角动量</small>';
     if ($("detailBody"))
       $("detailBody").innerHTML =
         row("模拟粒子", fmt(n)) +
@@ -156,6 +187,7 @@ export function analytics(e: Engine, t: Tools) {
         row("动能", fmt(s.K)) +
         row("引力势能", approx + fmt(s.potential)) +
         row("总能量", approx + fmt(s.potential + s.K)) +
+        row("角动量", fmt(s.L)) +
         row("质心", s.center.map(fmt).join(", ")) +
         row("平均 / 最大速度", fmt(s.avg) + " / " + fmt(s.max)) +
         row("包围球密度", s.density.toPrecision(3)) +
@@ -163,7 +195,7 @@ export function analytics(e: Engine, t: Tools) {
         row("碰撞 / 捕获", fmt(w.hits)) +
         "<p>六类占比　" +
         s.types.map((v) => Math.round((100 * v) / (n || 1)) + "%").join(" · ") +
-        "</p><p>近似势能使用分层采样。非标准引力或有耗散时不报告势能与总能量。</p>";
+        "</p><p>近似势能在大规模时使用 Barnes–Hut。非标准引力或有耗散时不报告势能与总能量。</p>";
     if (t.ids.size && $("prop0")) {
       let i = t.selected()[0];
       if (i !== undefined)

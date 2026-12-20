@@ -2,6 +2,7 @@ import { S, defaults, type State } from "./core";
 import { create, names } from "./presets";
 import type { Engine } from "./engine";
 import { click, popup, toast, $ } from "./ui";
+import { shareURL } from "./share";
 import { compile } from "./rules/math";
 export function storage(e: Engine, restore: (w: State) => void) {
   const db = new Promise<IDBDatabase>((resolve, reject) => {
@@ -81,6 +82,7 @@ export function storage(e: Engine, restore: (w: State) => void) {
         new TextDecoder().decode(new Uint8Array(buf, binary ? 4 : 0, len)),
       );
       let { r, n, preset, seed } = meta;
+      r = { ...defaults(), ...r };
       if (
         meta.version !== 1 ||
         !Number.isInteger(n) ||
@@ -180,11 +182,19 @@ export function storage(e: Engine, restore: (w: State) => void) {
   click("file", () => {
     popup(
       "存档与分享",
-      '<button id="save">手动存档</button><button id="read">读取存档</button><button id="auto">恢复自动存档</button><hr><button id="binary">导出完整宇宙</button><button id="json">导出实验规则</button><button id="import">导入文件</button><input hidden id="upload" type="file" accept=".json,.genesis"><hr><button id="video">' +
+        '<button id="save">手动存档</button><button id="read">读取存档</button><button id="auto">恢复自动存档</button><hr><button id="share">复制分享链接</button><button id="binary">导出完整宇宙</button><button id="json">导出实验规则</button><button id="import">导入文件</button><input hidden id="upload" type="file" accept=".json,.genesis"><hr><button id="video">' +
         (recorder?.state === "recording" ? "停止并下载" : "录制视频") +
         "</button><p>每 30 秒自动保存。完整存档包含粒子、规则和随机种子，JSON 规则从初始条件重新生成。</p>",
     );
     click("save", () => save("manual"));
+    click("share", () => {
+      const url = shareURL(e);
+      navigator.clipboard?.writeText(url).then(
+        () => toast("分享链接已复制"),
+        () => toast(url),
+      );
+      history.replaceState(null, "", url);
+    });
     click("read", () => read("manual"));
     click("auto", () => read("auto"));
     click("binary", () => exportData(true));

@@ -188,7 +188,7 @@ function pointsMaterial(
 
 function starField() {
   const u = rng(917),
-    n = 7800,
+    n = 12800,
     pos = new Float32Array(n * 3),
     col = new Float32Array(n * 3),
     size = new Float32Array(n),
@@ -231,7 +231,7 @@ function starField() {
     col[i * 3] = tone[0];
     col[i * 3 + 1] = tone[1];
     col[i * 3 + 2] = tone[2];
-    size[i] = 0.65 + mag * 2.6;
+    size[i] = 0.55 + mag * 3.1;
   }
   const geo = new T.BufferGeometry();
   geo.setAttribute("position", new T.BufferAttribute(pos, 3));
@@ -243,7 +243,7 @@ function starField() {
       varying vec3 vColor;
       void main(){
         vec2 p=gl_PointCoord-0.5; float d=dot(p,p);
-        float f=exp(-d*18.)+0.32*exp(-d*70.);
+        float f=exp(-d*16.)+0.28*exp(-d*54.)+0.55*exp(-d*140.);
         gl_FragColor=vec4(vColor*f,f);
       }`),
   );

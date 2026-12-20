@@ -1,5 +1,6 @@
 import { bodySize, bodies, SYSTEM, displayPosition } from "./system";
 import { type V, type Field, S, clamp, put, palette, rng } from "./core";
+import { stellarLabel } from "./stellar";
 import type { Engine } from "./engine";
 import { addGas } from "./accretion";
 import { distances } from "./presets";
@@ -9,6 +10,39 @@ export const xyz = (a: Float32Array, i: number): V => [
   a[i + 1],
   a[i + 2],
 ];
+export function orbitNote(w: { data: Float32Array; r: { G: number } }, i: number) {
+  const a = w.data;
+  const speed = Math.hypot(a[i + 4], a[i + 5], a[i + 6]);
+  let host = -1,
+    best = 0;
+  for (let j = 0; j < a.length; j += S) {
+    if (j === i || a[j + 3] <= best) continue;
+    best = a[j + 3];
+    host = j;
+  }
+  if (host < 0 || w.r.G <= 0)
+    return "<p class=\"hint\">速度 " + speed.toFixed(3) + " u/s</p>";
+  const dx = a[i] - a[host],
+    dy = a[i + 1] - a[host + 1],
+    dz = a[i + 2] - a[host + 2];
+  const dist = Math.hypot(dx, dy, dz) || 1e-6;
+  const mu = w.r.G * (a[host + 3] + a[i + 3]);
+  const vx = a[i + 4] - a[host + 4],
+    vy = a[i + 5] - a[host + 5],
+    vz = a[i + 6] - a[host + 6];
+  const v2 = vx * vx + vy * vy + vz * vz;
+  const energy = v2 / 2 - mu / dist;
+  const period =
+    energy < 0 ? (2 * Math.PI * Math.sqrt((-mu / (2 * energy)) ** 3 / mu)).toFixed(2) : "非束缚";
+  return (
+    "<p class=\"hint\">速度 " +
+    speed.toFixed(3) +
+    " u/s · 相对主天体周期 " +
+    period +
+    (period === "非束缚" ? "" : " s") +
+    "。画面上的细线是预测轨道。</p>"
+  );
+}
 export class Tools {
   cfg = {
     radius: 3,
@@ -20,10 +54,12 @@ export class Tools {
     vx: 0,
     vy: 0,
     vz: 0,
-    k: 800,
+    k: 2400,
+    spin: 28,
     captureRadius: 1.45,
     holeMass: 2400,
     axis: 2,
+    swirl: 22,
     depth: 0,
     permanent: 1,
   };
@@ -119,7 +155,7 @@ export class Tools {
         if (m.buttons === 2) this.follow = this.com = false;
         cam.drag(m.movementX, m.movementY, m.buttons === 2);
       }
-      if (this.down && this.mode === 2 && this.field)
+      if (this.down && (this.mode === 2 || this.mode === 5) && this.field)
         this.field.p = this.point();
     };
     root.onpointerup = (m) => {
@@ -228,7 +264,7 @@ export class Tools {
         : input("depth", "深度 · Alt + 滚轮", -0.95, 3)) +
       (mode !== 8 && mode !== 2
         ? input(
-            mode === 3 ? "captureRadius" : "radius",
+            mode === 3 ? "captureRadius" : mode === 5 ? "swirl" : "radius",
             mode === 3 ? "捕获半径" : "作用半径",
             0.01,
             500,
@@ -246,7 +282,7 @@ export class Tools {
         : "") +
       (mode === 2 || mode === 3 || mode === 5
         ? input(
-            mode === 3 ? "holeMass" : "k",
+            mode === 3 ? "holeMass" : mode === 5 ? "spin" : "k",
             mode === 3 ? "黑洞质量" : "强度 ±",
             mode === 3 ? 1 : -1e5,
             1e5,
@@ -254,14 +290,31 @@ export class Tools {
         : "") +
       (mode === 2 ? input("permanent", "持续方式") : "") +
       (mode === 5 ? input("axis", "旋转轴") : "") +
+      (mode === 1
+        ? "<p class=\"hint\">按住拖动生成粒子。形状、数量、质量和初速度在下方设置。Alt + 滚轮改变放置深度。</p>"
+        : "") +
+      (mode === 4
+        ? "<p class=\"hint\">按下确定起点，拖到终点后松开。拖动方向和距离决定喷出粒子的初速度。</p>"
+        : "") +
+      (mode === 2
+        ? "<p class=\"hint\">点击星空放下一个引力源。正强度把周围粒子拉过来，负强度向外推开。距离越近，拉得越猛。按住拖动可移动位置。选「保留」后松手仍继续作用。</p>"
+        : "") +
+      (mode === 5
+        ? "<p class=\"hint\">点击放下一个旋涡。只有圆圈里的粒子会绕所选轴转动，圆外不受影响。正强度按右手方向转，负强度反向。按住拖动可移动位置。</p>"
+        : "") +
       (mode === 3
         ? "<p>点击星群旁放置。接近黑洞的气体会损失角动量，进入捕获半径才并入黑洞。可用上方「注入气体」补充物质。</p>" +
           num("吸积耗散 · 0 关闭", "loss", this.e.w.r.accretion ?? 0.28, 0, 2) +
           "<p>牛顿引力与视觉透镜近似。质量和半径用于新黑洞，耗散实时生效。</p>"
         : "") +
-      (mode === 7 ? "<p>冻结体继续产生引力，位置与速度保持不变。</p>" : "") +
+      (mode === 7
+        ? "<p class=\"hint\">点击放下冻结区。圈内粒子停在原地，速度保持不变，但仍对外产生引力。</p>"
+        : "") +
       (mode === 6
-        ? "<p>点击天体，将质量等分成 128 份，向外喷射。邻域受到径向冲量。</p>"
+        ? "<p class=\"hint\">点击一颗天体，把它炸成 128 份向外飞散，附近粒子也会被推开。</p>"
+        : "") +
+      (mode === 9
+        ? "<p class=\"hint\">点击后，作用半径球内的粒子会被删掉。可先调半径再点。</p>"
         : "") +
       ([2, 5, 7].includes(mode)
         ? '<button id="clearFields">清除全部固定场</button>'
@@ -287,10 +340,23 @@ export class Tools {
         kind: m === 2 ? "gravity" : m === 5 ? "vortex" : "freeze",
         p,
         axis,
-        k: c.k,
-        r: c.radius,
+        k: m === 5 ? c.spin : c.k,
+        r: m === 5 ? c.swirl : c.radius,
       };
       e.w.r.fields.push(this.field);
+      if (m === 2)
+        toast(
+          c.k >= 0
+            ? "引力源已放下：周围粒子会被拉过来"
+            : "引力源已放下：周围粒子会被推开",
+        );
+      if (m === 5)
+        toast(
+          "旋涡已放下：圆圈里的粒子会绕 " +
+            "XYZ"[c.axis] +
+            " 轴" +
+            (c.spin >= 0 ? "转动" : "反向转动"),
+        );
     }
     if (m === 9)
       e.act(() => {
@@ -407,9 +473,11 @@ export class Tools {
     const a = this.e.w.data,
       i = this.selected()[0],
       kind = a[i + 19];
+    const body = bodies[kind - 3];
     this.e.cam.zoom =
       kind >= 3
-        ? bodySize(kind, a[i + 7]) * (kind === 9 ? 8.8 : kind === 12 ? 14 : 6)
+        ? bodySize(kind, a[i + 7]) *
+          (body?.rings ? 8.8 : body?.parent !== undefined ? 14 : body?.ecc ? 10 : 6)
         : Math.min(this.e.cam.radius, 24);
   }
   inspect() {
@@ -448,9 +516,12 @@ export class Tools {
       "<h3>" +
       (list.length === 1 && bodies[a[i + 19] - 3]
         ? bodies[a[i + 19] - 3].name + " · " + bodies[a[i + 19] - 3].class
-        : "已选 " + list.length + " 粒子") +
+        : list.length === 1 && stellarLabel(a[i + 19])
+          ? stellarLabel(a[i + 19])
+          : "已选 " + list.length + " 粒子") +
       btn("exit", "关闭", "X") +
       '</h3><section><button id="follow">追踪质心</button><button id="copy">复制</button><button id="del">删除</button>' +
+      (list.length === 1 ? orbitNote(this.e.w, i) : "") +
       keys
         .map((k, j) =>
           [8, 9, 10, 14, 15, 19].includes(j)

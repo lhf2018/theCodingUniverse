@@ -8,6 +8,11 @@ struct Cell {x:i32,y:i32,z:i32,head:i32}
 @group(0) @binding(5) var<storage,read> holes:array<u32>;
 @group(0) @binding(6) var<storage,read_write> tally:array<atomic<u32>>;
 @group(0) @binding(7) var<storage,read> info:array<f32>;
+struct Node {mass:f32,cx:f32,cy:f32,cz:f32,size:f32,head:i32,count:u32,pad:u32}
+@group(0) @binding(8) var<storage,read> nodes:array<Node>;
+@group(0) @binding(9) var<storage,read> bounds:array<f32>;
+@group(0) @binding(10) var<storage,read> sorted:array<Body>;
+@group(0) @binding(11) var<storage,read> sortedId:array<u32>;
 
 fn frozen(p:vec3f)->bool{
  for(var f=0u;f<u32(u[13]);f++){
@@ -101,6 +106,116 @@ fn pull(i:u32,j:u32,weight:f32,mid:vec3f,b:Body,acc:ptr<function,vec3f>){
   f*=weight;
   *acc+=d*f;
 }
+fn softened(delta:vec3f,mass:f32)->vec3f{
+  let d2=dot(delta,delta)+max(1e-10,u[1]*u[1]);
+  return delta*(mass*u[0]*inverseSqrt(d2)/d2);
+}
+fn levelOf(index:u32)->u32{
+  if(index<1u){return 0u;}
+  if(index<9u){return 1u;}
+  if(index<73u){return 2u;}
+  if(index<585u){return 3u;}
+  if(index<4681u){return 4u;}
+  if(index<37449u){return 5u;}
+  if(index<299593u){return 6u;}
+  return 7u;
+}
+fn childBase(index:u32)->u32{
+  let depth=levelOf(index);
+  var start=0u;
+  var width=1u;
+  for(var d=0u;d<depth;d++){start+=width; width*=8u;}
+  return start+width+(index-start)*8u;
+}
+fn leafOf(p:vec3f)->u32{
+  var origin=vec3f(bounds[0],bounds[1],bounds[2]);
+  var size=max(bounds[3],1e-3);
+  let q=clamp(p,origin,origin+vec3f(size*(1.-1e-6)));
+  var index=0u;
+  for(var d=0u;d<7u;d++){
+    size*=.5;
+    var oct=0u;
+    if(q.x>=origin.x+size){oct+=1u; origin.x+=size;}
+    if(q.y>=origin.y+size){oct+=2u; origin.y+=size;}
+    if(q.z>=origin.z+size){oct+=4u; origin.z+=size;}
+    index=childBase(index)+oct;
+  }
+  return index;
+}
+fn treeForce(i:u32,mid:vec3f,theta:f32)->vec3f{
+  var acc=vec3f(0.);
+  var stack:array<u32,128>;
+  var sp=1u;
+  stack[0]=0u;
+  let own=leafOf(mid);
+  loop{
+    if(sp==0u){break;}
+    sp--;
+    let id=stack[sp];
+    let node=nodes[id];
+    if(node.mass<=0.){continue;}
+    let delta=vec3f(node.cx,node.cy,node.cz)-mid;
+    let sq=dot(delta,delta);
+    let leaf=id>=299593u;
+    let open=node.size*node.size>theta*theta*max(sq,1e-8);
+    if(leaf && (open || id==own)){
+      let start=u32(max(node.head,0));
+      for(var k=0u;k<node.count;k++){
+        let jj=sortedId[start+k];
+        if(jj!=i){
+          let other=sorted[start+k];
+          let d=other.p.xyz-mid;
+          if(other.p.w>0. && !(u[4]>0. && dot(d,d)>u[4]*u[4])){acc+=softened(d,other.p.w);}
+        }
+      }
+      continue;
+    }
+    if(!open){
+      if(!(u[4]>0. && sq>u[4]*u[4])){acc+=softened(delta,node.mass);}
+      continue;
+    }
+    if(leaf){continue;}
+    let base=childBase(id);
+    for(var o=0u;o<8u;o++){
+      let child=base+o;
+      if(nodes[child].mass>0. && sp<128u){stack[sp]=child; sp++;}
+    }
+  }
+  return acc;
+}
+fn evolve(b:ptr<function,Body>){
+  let kind=(*b).color.w;
+  let mass=(*b).p.w;
+  let age=(*b).info.z;
+  if(mass<=0. || (kind!=1. && kind!=27.)){return;}
+  let heavy=mass>=50.;
+  let mid=mass>=8.;
+  let giantAt=select(select(24.,16.,mid),10.,heavy);
+  let endAt=select(select(40.,30.,mid),20.,heavy);
+  if(kind==1. && age>=giantAt && (mid || mass>=2.)){
+    (*b).color=vec4f(1.,.416,.196,27.);
+    (*b).info.y=1.7;
+    (*b).v.w=max((*b).v.w*3.4,select(2.6,4.2,heavy));
+  }
+  if((*b).color.w==27. && age>=endAt){
+    if(mid){return;}
+    if(heavy){
+      let spin=length((*b).v.xyz);
+      let pulse=spin>.35 || (u32((*b).info.w)&1u)==0u;
+      (*b).color=vec4f(.843,.953,1.,select(29.,30.,pulse));
+      (*b).info.y=3.4;
+      (*b).v.w=.22;
+    }else if(mid){
+      (*b).color=vec4f(.773,.906,1.,29.);
+      (*b).info.y=3.1;
+      (*b).v.w=.2;
+    }else{
+      (*b).color=vec4f(.957,.969,1.,28.);
+      (*b).info.y=2.4;
+      (*b).v.w=.28;
+    }
+  }
+}
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;
@@ -115,9 +230,13 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
  let mid=b.p.xyz;
  let samples=u32(u[12]);
  let allPairs=n<=samples*8u;
+ let treeMode=u[28]>.5 && !allPairs && u[24]<=0. && u[2]==2. && u[0]!=0.;
  if(u[0]!=0. || u[24]>0.){
    if(allPairs){
      for(var j=0u;j<n;j++){pull(i,j,1.,mid,b,&acc);}
+   }else if(treeMode){
+     let theta=select(select(.68,.48,samples>=256u),.34,samples>=512u);
+     acc+=treeForce(i,mid,theta);
    }else{
      let k=u32(u[10]);
      for(var j=0u;j<k;j++){pull(i,j,1.,mid,b,&acc);}
@@ -137,15 +256,40 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
      }
    }
  }
- if(u[24]<=0. && u[0]>0. && b.color.w==0.){
+ if(u[24]<=0. && u[0]>0.){
    let nh=atomicLoad(&tally[3]);
    for(var hix=0u;hix<nh;hix++){
-     let hole=src[holes[hix]];
+     let hi=holes[hix];
+     if(hi==i){continue;}
+     let hole=src[hi];
      if(hole.p.w<=0.){continue;}
      let delta=hole.p.xyz-mid;
-     let q=max(0.,1.-length(delta)/max(16.,hole.v.w*12.));
-     if(u[4]<=0. || length(delta)<=u[4]){
+     let dist=length(delta);
+     if(u[4]>0. && dist>u[4]){continue;}
+     if(treeMode || b.color.w==2.){
+       if(treeMode){acc+=softened(delta,hole.p.w);}
+       if(b.color.w==2. && dist<28.){
+         let k=.95*(b.p.w+hole.p.w)/(dist*dist+36.);
+         if(dist>1e-6){acc+=delta/dist*k;}
+         acc+=(hole.v.xyz-b.v.xyz)*.16;
+       }
+     }
+     if(b.color.w==2.){continue;}
+     let rs=0.18*hole.v.w;
+     let inner=max(dist,rs+0.04);
+     let extra=hole.p.w*u[0]*(1./((inner-rs)*(inner-rs))-1./max(dist*dist,1e-8));
+     if(extra>0. && dist>1e-6){acc+=delta/dist*extra;}
+     if(b.color.w==0.){
+       let q=max(0.,1.-dist/max(16.,hole.v.w*12.));
        acc+=(hole.v.xyz-b.v.xyz)*u[15]*q*q;
+     }
+     if((b.color.w==1. || b.color.w==27.) && dist>1e-4){
+       let rt=hole.v.w*2.8*pow(max(hole.p.w,1.)/max(b.p.w,.4),1./3.);
+       if(dist<rt*1.85){
+         let tq=min(2.4,pow(rt/dist,3.));
+         acc+=delta/dist*(hole.p.w*u[0]*.045*tq/dist);
+       }
+       if(dist<hole.v.w*14.){b.v.w=min(b.v.w*1.0008,select(3.2,6.,b.color.w==27.));}
      }
    }
  }
@@ -190,6 +334,35 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
      }
    }
  }
+ if(u[29]!=0. && b.info.x!=0.){
+   let stride=select(1u,max(1u,(n+511u)/512u),n>2048u);
+   for(var j=0u;j<n;j+=stride){
+     if(j==i || src[j].p.w<=0. || src[j].info.x==0.){continue;}
+     let delta=src[j].p.xyz-mid;
+     let sq=dot(delta,delta);
+     if(u[4]>0. && sq>u[4]*u[4]){continue;}
+     let d2=sq+max(1e-10,u[1]*u[1]);
+     acc+=delta*(-u[29]*b.info.x*src[j].info.x*f32(stride))/(d2*sqrt(d2));
+   }
+ }
+ if(u[31]>0.){
+   let ns=u32(u[14]);
+   let sb=starBase();
+   for(var s=0u;s<ns;s++){
+     let j=u32(u[sb+s]);
+     let pulsar=src[j];
+     if(pulsar.color.w!=30. || j==i || pulsar.p.w<=0.){continue;}
+     let delta=mid-pulsar.p.xyz;
+     let dist=length(delta);
+     if(dist<0.04 || dist>9.){continue;}
+     var axis=pulsar.v.xyz;
+     let spin=length(axis);
+     axis=select(vec3f(0.,1.,0.),axis/spin,spin>=0.05);
+     let along=dot(delta,axis);
+     if(length(delta-axis*along)>0.28+0.16*abs(along)){continue;}
+     acc+=axis*u[31]*7.*(1.-abs(along)/9.)*select(-1.,1.,along>=0.);
+   }
+ }
  for(var field=0u;field<u32(u[13]);field++){
   let o=32u+12u*field;
   let delta=mid-vec3f(u[o],u[o+1u],u[o+2u]);
@@ -231,6 +404,7 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
  }
  if(all(abs(x)<vec3f(1e14)) && all(abs(acc)<vec3f(1e20))){
   b.p=vec4f(x,b.p.w);b.v=vec4f(v,b.v.w);b.a=vec4f(acc,b.a.w);b.info.z+=dt;
+  evolve(&b);
  }
  dst[i]=b;
 }

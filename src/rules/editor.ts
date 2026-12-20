@@ -40,6 +40,9 @@ export function editor(e: Engine) {
         ["fz", "外场 Z", -1e4, 1e4],
         ["repel", "近距排斥", 0, 1000],
         ["reach", "短程半径", 0.01, 1e3],
+        ["coulomb", "库仑力 · 0 关闭", 0, 40],
+        ["forge", "气体成星 · 0 关闭", 0, 4],
+        ["jets", "脉冲星喷流 · 0 关闭", 0, 4],
       ];
       el.innerHTML =
         (r.formula ? "<p>已启用自定义力，G 与 ε 由公式引用。</p>" : "") +
@@ -132,7 +135,18 @@ export function editor(e: Engine) {
       bind("int", (v) => (r.verlet = !v));
       bind("bound", (v) => (r.bound = v));
       bind("collision", (v) => (r.collision = v));
-      for (let [k] of extra) bind(k, (v) => Object.assign(r, { [k]: v }));
+      for (let [k] of extra)
+        bind(k, (v) => {
+          Object.assign(r, { [k]: v });
+          if (k === "coulomb" && v > 0) {
+            let charged = false;
+            for (let i = 12; i < e.w.data.length; i += 20)
+              if (e.w.data[i]) charged = true;
+            if (!charged)
+              for (let i = 0; i < e.w.data.length; i += 20)
+                e.w.data[i + 12] = e.w.data[i + 11] % 2 ? 0.8 : -0.8;
+          }
+        });
       for (let [k, , l, h, s] of sliders) {
         let a = $<HTMLInputElement>("slider" + k),
           b = $<HTMLInputElement>(k);

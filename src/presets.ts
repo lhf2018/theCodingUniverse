@@ -1,5 +1,6 @@
 import { SYSTEM, design, bodies } from "./system";
 import { palette, defaults, put, rng, S, type State, type V } from "./core";
+import { DWARF, GIANT, NEUTRON, PULSAR } from "./stellar";
 export const names = [
   "星系碰撞",
   "双星系统",
@@ -12,6 +13,8 @@ export const names = [
   "环形世界",
   "未知宇宙",
   "太阳系",
+  "致密天体",
+  "双黑洞并合",
 ];
 export const descriptions = [
   "两座旋转星盘与各自的矮伴星系，观察潮汐与物质交换。",
@@ -24,9 +27,11 @@ export const descriptions = [
   "低速球状云受自身引力坍缩。",
   "多层薄环以近似圆轨道速度旋转。",
   "由种子决定质量、分布和作用矩阵。",
-  "太阳、八大行星、月球，以及小行星带和柯伊伯带。",
+  "太阳、行星、卫星、矮行星、彗星，以及小行星带和柯伊伯带。",
+  "红巨星、白矮星、中子星和脉冲星，周围有稀薄星场。",
+  "两颗黑洞互相绕转并逐渐靠近，最终并合。",
 ];
-export const distances = [122, 100, 76, 96, 5, 125, 84, 103, 112, 116, 138];
+export const distances = [122, 100, 76, 96, 5, 125, 84, 103, 112, 116, 138, 72, 64];
 export function create(
   preset = 0,
   n = 20000,
@@ -34,6 +39,7 @@ export function create(
   chaos = false,
 ): State {
   if (preset === 4) n = 3;
+  if (preset === 11 || preset === 12) n = Math.min(n, 2800);
   if (preset === SYSTEM) n = Math.max(bodies.length, n);
   const a = new Float32Array(n * S),
     r = defaults(),
@@ -168,6 +174,78 @@ export function create(
         0,
         1,
         i < 2 ? 1 : 0,
+      );
+    }
+  } else if (preset === 11) {
+    r.soft = 0.35;
+    put(a, 0, 1, [-16, 2, 0], [0.1, 0.42, 0], 86, 0xff6a32, 3.6, 0, 1.6, GIANT);
+    put(a, 1, 2, [8, -6, 1], [-0.2, -0.3, 0], 18, 0xf4f7ff, 0.32, 0, 2.4, DWARF);
+    put(a, 2, 3, [14, 9, -2], [0.15, -0.55, 0.05], 28, 0xc5e7ff, 0.22, 0, 3.1, NEUTRON);
+    put(a, 3, 4, [-4, 12, 2], [-0.48, 0.1, 0], 26, 0xd7f3ff, 0.24, 0, 3.4, PULSAR);
+    for (let i = 4; i < n; i++) {
+      const t = u() * tau,
+        d = 2.4 + u() * 26,
+        speed = Math.sqrt(150 / d) * (0.82 + 0.16 * u());
+      put(
+        a,
+        i,
+        i + 1,
+        [Math.cos(t) * d, Math.sin(t) * d * 0.42, (u() - 0.5) * 3.2],
+        [-Math.sin(t) * speed, Math.cos(t) * speed * 0.42, 0],
+        8 / n,
+        u() < 0.5 ? 0xffd2a1 : 0x9ecbff,
+        0.035,
+        0,
+        0.7 + u(),
+      );
+    }
+  } else if (preset === 12) {
+    r.soft = 0.25;
+    const m1 = 520,
+      m2 = 380,
+      sep = 9,
+      vrel = Math.sqrt((m1 + m2) / sep);
+    put(
+      a,
+      0,
+      1,
+      [(-sep * m2) / (m1 + m2), 0, 0],
+      [0, (vrel * m2) / (m1 + m2), 0],
+      m1,
+      0xffaa64,
+      2.3,
+      0,
+      1,
+      2,
+    );
+    put(
+      a,
+      1,
+      2,
+      [(sep * m1) / (m1 + m2), 0, 0],
+      [0, (-vrel * m1) / (m1 + m2), 0],
+      m2,
+      0xffc48d,
+      2.05,
+      0,
+      1,
+      2,
+    );
+    for (let i = 2; i < n; i++) {
+      const t = u() * tau,
+        d = 3 + u() * 22,
+        speed = Math.sqrt((m1 + m2) / d) * (0.72 + 0.2 * u());
+      put(
+        a,
+        i,
+        i + 1,
+        [Math.cos(t) * d, Math.sin(t) * d * 0.35, (u() - 0.5) * 1.4],
+        [-Math.sin(t) * speed, Math.cos(t) * speed * 0.35, 0],
+        10 / n,
+        u() < 0.6 ? 0xff8a3a : 0xffe0b0,
+        0.03,
+        0,
+        0.8 + u(),
       );
     }
   } else if (preset === 4) {
@@ -309,6 +387,7 @@ export function create(
       }
     }
   }
+  if (preset !== SYSTEM && preset !== 4 && preset !== 5) r.forge = 0.55;
   return { data: a, r, tick: 0, preset, seed, next: n + 1, hits: 0 };
 }
 export function lifeMatrix() {

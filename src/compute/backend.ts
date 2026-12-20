@@ -31,7 +31,16 @@ export async function setup(canvas: HTMLCanvasElement) {
   try {
     let adapter = await navigator.gpu?.requestAdapter();
     if (!adapter || adapter.info.isFallbackAdapter) return;
-    let device = await adapter.requestDevice();
+    const storageLimit = adapter.limits.maxStorageBuffersPerShaderStage;
+    let device = await adapter.requestDevice(
+      storageLimit > 8
+        ? {
+            requiredLimits: {
+              maxStorageBuffersPerShaderStage: Math.min(storageLimit, 16),
+            },
+          }
+        : undefined,
+    );
     device.pushErrorScope("validation");
     let gpu = new GPU(device, canvas, adapterName(adapter.info));
     let error = await device.popErrorScope();
