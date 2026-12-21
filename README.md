@@ -48,13 +48,13 @@ npm run dev
 
 点顶部「宇宙奇观」选择场景。小屏上入口可能只显示螺旋图标。每个场景上方都有专用参数，按 `R` 复位视角，用空格暂停或继续。
 
-以下预览均为实际运行画面。
+以下预览均为当前版本的实际运行画面。虫洞、透镜和星云使用动图展示穿越、视角变化和成星过程。
 
 | 双向虫洞 | 白洞喷流 | 引力透镜 |
 | --- | --- | --- |
-| ![青色与金色虫洞连接两股粒子流](public/wonders/wormhole.jpg) | ![白洞喷出的物质流向黑洞](public/wonders/whitehole.jpg) | ![背景星系经透镜形成爱因斯坦环](public/wonders/lens.jpg) |
+| ![青色与金色粒子穿过双向虫洞](docs/wormhole.gif) | ![白洞喷出的物质流向黑洞](public/wonders/whitehole.jpg) | ![转动视角使爱因斯坦环分为两侧的弧](docs/lens.gif) |
 | 暗物质晕 | 宇宙大尺度结构 | 星云与恒星诞生 |
-| ![暗物质晕中的旋转星盘](public/wonders/halo.jpg) | ![星系团节点和连接其间的纤维](public/wonders/web.jpg) | ![彩色星云中的新生恒星](public/wonders/nebula.jpg) |
+| ![暗物质晕中的旋转星盘](public/wonders/halo.jpg) | ![星系团节点和连接其间的纤维](public/wonders/web.jpg) | ![彩色气体云收缩并出现明亮的新生恒星](docs/nebula.gif) |
 
 | 场景 | 试一试 |
 | --- | --- |
