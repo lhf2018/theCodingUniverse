@@ -3,6 +3,7 @@ import { create, names } from "./presets";
 import type { Engine } from "./engine";
 import { click, popup, toast, $ } from "./ui";
 import { shareURL } from "./share";
+import { validWonderRules } from "./wonders";
 import { compile } from "./rules/math";
 export function storage(e: Engine, restore: (w: State) => void) {
   const db = new Promise<IDBDatabase>((resolve, reject) => {
@@ -100,6 +101,7 @@ export function storage(e: Engine, restore: (w: State) => void) {
         )
           throw Error();
       if (
+        !validWonderRules(r) ||
         !Array.isArray(r.matrix) ||
         r.matrix.length !== 36 ||
         !r.matrix.every(Number.isFinite) ||
@@ -146,6 +148,7 @@ export function storage(e: Engine, restore: (w: State) => void) {
         w.tick = meta.tick;
         w.hits = meta.hits;
         if (Number.isSafeInteger(meta.captured)) w.captured = meta.captured;
+        if (Number.isSafeInteger(meta.transits)) w.transits = meta.transits;
         w.next = meta.next;
       }
       e.act(() => restore(w), true);

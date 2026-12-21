@@ -109,6 +109,12 @@ export function infall() {
       }
     }
     const m = cam.matrix.elements;
+    const shadows = holes.map(i => {
+      const [x, y] = cam.project(a[i], a[i + 1], a[i + 2]);
+      const depth = m[3] * a[i] + m[7] * a[i + 1] + m[11] * a[i + 2] + m[15];
+      const radius = (2.6 * a[i + 7] * cam.radius) / (cam.unit * depth);
+      return { x, y, depth, radius };
+    });
     ctx.save();
     ctx.lineWidth = 1.15;
     ctx.strokeStyle = "#ffbb71";
@@ -123,11 +129,13 @@ export function infall() {
           pts.push({ x: NaN, y: NaN, t });
           continue;
         }
-        pts.push({
-          x: cam.w * 0.5 * (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth),
-          y: cam.h * 0.5 * (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth),
-          t,
-        });
+        const sx = cam.w * 0.5 * (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth);
+        const sy = cam.h * 0.5 * (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth);
+        // Break the path where the gas passes behind the shadow. Once the
+        // particle is captured the remaining tail must not cross the horizon.
+        const hidden = shadows.some(s => s.depth > 0 &&
+          Math.hypot(sx - s.x, sy - s.y) < s.radius * (depth >= s.depth ? 1 : .43));
+        pts.push({ x: hidden ? NaN : sx, y: sy, t });
       }
       let head = pts.length - 1;
       while (head >= 0 && !Number.isFinite(pts[head].x)) head--;

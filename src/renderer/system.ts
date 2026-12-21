@@ -1,15 +1,34 @@
 import * as T from "three";
 import { S, type State } from "../core";
 import { SYSTEM, bodies, bodySize, displayPosition } from "../system";
+import { tidalSource } from "../stellar";
+import { tidalShape } from "./tidal";
 import type { Camera } from "./camera";
 import surface from "./surface.glsl?raw";
 
 const vertexShader = `
 varying vec3 localPoint;
 varying vec3 worldPoint;
+varying vec3 worldNormal;
+uniform float strain;
 void main(){
  localPoint=position;
- worldPoint=(modelMatrix*vec4(position,1.)).xyz;
+ vec3 p=position, n=normal;
+ // The near lobe stretches faster. Narrow the tips as material escapes.
+ if(strain>0.){
+  float s=strain*strain;
+  float x=p.x;
+  float taper=1.+s*(.08-.38*x*x);
+  p.yz*=taper;
+  p.x+=s*x*x*(.105+.15*x);
+  // Irregular crust along the breaking silhouette, shared by cloud layers.
+  float erosion=s*s*s*s*smoothstep(.24,.92,abs(x));
+  p.yz*=1.+erosion*(.13*sin(43.*x+11.*p.z)+.08*sin(71.*x+17.*p.y));
+  n.yz/=taper;
+  n.x=(n.x+.76*s*x*dot(n.yz,position.yz))/(1.+s*x*(.21+.45*x));
+ }
+ worldNormal=(vec4(normalMatrix*n,0.)*viewMatrix).xyz;
+ worldPoint=(modelMatrix*vec4(p,1.)).xyz;
  gl_Position=projectionMatrix*viewMatrix*vec4(worldPoint,1.);
 }`;
 const ringShader = `
@@ -37,13 +56,15 @@ void main(){
 const atmosphereShader = `
 varying vec3 localPoint;
 varying vec3 worldPoint;
+varying vec3 worldNormal;
 uniform vec3 lightDir,air;
-uniform float lit;
+uniform float lit,strain;
 void main(){
- vec3 n=normalize(localPoint), V=normalize(cameraPosition-worldPoint);
+ vec3 n=normalize(worldNormal), V=normalize(cameraPosition-worldPoint);
  float rim=pow(1.-clamp(dot(n,V),0.,1.),2.2);
  float day=smoothstep(-.2,.35,dot(n,lightDir));
- gl_FragColor=vec4(air*(.08+.9*day)*lit,rim*(.18+.55*day)*lit);
+ float heat=strain*strain*smoothstep(.32,.94,abs(localPoint.x));
+ gl_FragColor=vec4(mix(air*(.08+.9*day)*lit,vec3(1.,.51,.16),heat),rim*((.18+.55*day)*lit+.45*heat));
 }`;
 function tailSprite() {
   const canvas = document.createElement("canvas");
@@ -127,6 +148,8 @@ class SystemView {
       kind: { value: i },
       base: { value: new T.Vector3() },
       lightDir: { value: new T.Vector3() },
+      strain: { value: 0 },
+      diskDir: { value: new T.Vector3() },
       lit: { value: 1 },
       time: { value: 0 },
       spin: { value: body.spin ?? 0.2 },
@@ -174,7 +197,8 @@ class SystemView {
           vertexShader,
           fragmentShader: `
 varying vec3 localPoint;
-uniform float time,spin,lit;
+varying vec3 worldNormal;
+uniform float time,spin,lit,strain;
 uniform vec3 lightDir;
 float hash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float noise(vec3 p){vec3 c=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(hash(c),hash(c+vec3(1,0,0)),f.x),mix(hash(c+vec3(0,1,0)),hash(c+vec3(1,1,0)),f.x),f.y),mix(mix(hash(c+vec3(0,0,1)),hash(c+vec3(1,0,1)),f.x),mix(hash(c+vec3(0,1,1)),hash(c+vec3(1,1,1)),f.x),f.y),f.z);}
@@ -184,8 +208,8 @@ void main(){
  vec3 p=vec3(c*n.x+s*n.z,n.y,-s*n.x+c*n.z)*3.4;
  float cloud=noise(p)+.5*noise(p*2.1)+.25*noise(p*4.3);
  float cover=smoothstep(.78,1.12,cloud);
- float day=smoothstep(-.15,.3,dot(n,lightDir));
- gl_FragColor=vec4(vec3(.96,.98,1.)*lit*(.25+.75*day),cover*.82*lit);
+ float day=smoothstep(-.15,.3,dot(normalize(worldNormal),lightDir));
+ gl_FragColor=vec4(vec3(.96,.98,1.)*lit*(.25+.75*day),cover*.82*lit*(1.-.87*strain*strain));
 }`,
           transparent: true,
           depthWrite: false,
@@ -239,13 +263,35 @@ void main(){
       obj.mesh.visible = false;
       if (obj.tail) obj.tail.visible = false;
     }
-    for (let i = 0; i < Math.min(32 * S, a.length); i += S) {
+    const holes: number[] = [];
+    for (let i = 0; i < a.length; i += S)
+      if (a[i + 19] === 2 && a[i + 3] > 0) holes.push(i);
+    const limit = w.preset === SYSTEM ? Math.min(32 * S, a.length) : a.length;
+    for (let i = 0; i < limit; i += S) {
       const k = a[i + 19] - 3,
         obj = this.objects[k];
-      if (!obj) continue;
+      if (!obj || a[i + 3] <= 0 || obj.mesh.visible) continue;
       obj.mesh.visible = true;
       obj.mesh.position.set(...displayPosition(a, i));
-      obj.mesh.scale.setScalar(bodySize(k + 3, a[i + 7]));
+      const size = bodySize(k + 3, a[i + 7]);
+      obj.mesh.scale.setScalar(size);
+      obj.mesh.quaternion.identity();
+      obj.uniforms.strain.value = 0;
+      const source = holes.length && tidalSource(w, i, holes);
+      if (source) {
+        const nearest = source.hole;
+        const { strain, along, across } = tidalShape(source.ratio);
+        if (strain > 0.01) {
+          const dir = obj.uniforms.diskDir.value.set(
+            a[nearest] - a[i],
+            a[nearest + 1] - a[i + 1],
+            a[nearest + 2] - a[i + 2],
+          ).normalize();
+          obj.uniforms.strain.value = strain;
+          obj.mesh.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), dir);
+          obj.mesh.scale.set(size * along, size * across, size * across);
+        }
+      }
       obj.uniforms.base.value.fromArray(a, i + 16);
       obj.uniforms.time.value = w.tick / 120;
       if (k === 0) {
@@ -277,10 +323,24 @@ void main(){
     }
     const star = this.objects[0].mesh;
     for (const { mesh, uniforms } of this.objects) {
-      uniforms.lightDir.value
-        .subVectors(star.position, mesh.position)
-        .normalize();
-      uniforms.lit.value = star.visible ? 1 : 0;
+      if (w.preset === SYSTEM) {
+        uniforms.lightDir.value
+          .subVectors(star.position, mesh.position)
+          .normalize();
+        uniforms.lit.value = star.visible ? 1 : 0;
+      } else {
+        // In the disruption scene the luminous disk lights one hemisphere.
+        uniforms.lightDir.value.subVectors(c.c.position, mesh.position).normalize();
+        if (w.preset === 13 && holes.length) {
+          if (!uniforms.strain.value) {
+            const h = holes[0];
+            uniforms.diskDir.value.set(a[h], a[h + 1], a[h + 2]).sub(mesh.position).normalize();
+            mesh.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), uniforms.diskDir.value);
+          }
+          uniforms.lightDir.value.lerp(uniforms.diskDir.value, 0.72).normalize();
+        }
+        uniforms.lit.value = 1;
+      }
     }
     this.renderer.render(this.scene, c.c);
   }
@@ -288,7 +348,14 @@ void main(){
 export function surfaces(compare = false) {
   let view: SystemView | undefined;
   return (w: State | undefined, c: Camera) => {
-    if (w?.preset === SYSTEM) {
+    let bodiesPresent = w?.preset === SYSTEM;
+    if (w && !bodiesPresent)
+      for (let i = 19; i < w.data.length; i += S)
+        if (w.data[i] >= 3 && w.data[i] <= 26 && w.data[i - 16] > 0) {
+          bodiesPresent = true;
+          break;
+        }
+    if (w && bodiesPresent) {
       view ??= new SystemView(compare);
       view.render(w, c);
     } else if (view) view.canvas.hidden = true;

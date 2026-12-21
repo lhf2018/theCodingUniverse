@@ -212,6 +212,7 @@ export function layout() {
  <header>
  <div class="logo"><svg viewBox="0 0 42 42"><g transform="rotate(-38 21 21)" fill="none" stroke="currentColor" stroke-width="2"><circle cx="21" cy="21" r="14"/><ellipse cx="21" cy="21" rx="23" ry="7"/><circle cx="21" cy="21" r="4" fill="currentColor"/></g></svg>GENESIS</div>
  <button id="preset"><span id="name">星系碰撞</span>${icon(ChevronDown)}</button>
+ ${btn("wonders","宇宙奇观","Shell","宇宙奇观")}
  <div class="tele"><b id="running">运行中</b><span title="模拟时间">${icon(Clock3)}<em id="time"></em></span><span title="模拟粒子">${icon(Atom)}<em id="count"></em></span><span>${icon(Activity)}<em id="fps"></em> FPS</span><button id="monitor">${icon(Cpu)}<em id="backend"></em></button><em id="rate"></em></div>
  <div class="right">${btn("explore", "自动探索", "Telescope")}${btn("file", "存档与分享", "FolderOpen")}${btn("shot", "保存截图", "Camera")}${btn("full", "全屏", "Maximize")}${btn("help", "操作指南", "HelpCircle")}</div>
  </header>
@@ -224,6 +225,7 @@ export function layout() {
  <div class="panel" id="stats"><h3>${icon(Activity)}实时观测${btn("detail", "科学数据", "Expand")}</h3><section id="readings"></section></div>
  </aside>
  ${btn("open", "展开面板", "PanelRightOpen")}
+ <div id="wonderBar" class="panel" hidden></div>
  <div id="sink" class="panel" hidden><strong id="massLive"></strong><span id="caught"></span><button id="watch">追踪</button><button id="feed">注入气体</button></div>
  <div id="pilot" class="panel" hidden>
  <div class="row"><strong>自由飞行</strong><button id="leaveFlight">退出 · V</button></div>

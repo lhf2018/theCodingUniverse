@@ -1,5 +1,5 @@
 struct Body {p:vec4f,v:vec4f,a:vec4f,info:vec4f,color:vec4f}
-struct View{matrix:mat4x4f,screen:vec4f}
+struct View{matrix:mat4x4f,screen:vec4f,cloud:f32}
 @group(0) @binding(0) var<storage,read> data:array<Body>;
 @group(0) @binding(1) var<uniform> view:View;
 @group(0) @binding(2) var<storage,read> holes:array<u32>;
@@ -16,10 +16,46 @@ struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec
  if(star==28.){glow=.62;}
  if(star==29. || star==30.){glow=.48;}
  let glowR=clamp(sqrt(max(b.v.w,.04)),.42,1.);
- let width=select(min(70.,(12.+b.info.y*5.)*size),min(520.,210.*size*glow*glowR),star>0.);
+ var width=select(min(70.,(12.+b.info.y*5.)*size),min(520.,210.*size*glow*glowR),star>0.);
+ let debris=star==0. && b.info.z<0.;
+ let gas=view.cloud>0. && star==0. && !debris;
+ if(gas){width=clamp(39.*size,8.,95.);}
+ if(debris){width=min(width,clamp(b.v.w*view.screen.y*2.4/max(p.w,.01),4.,24.));}
  let heat=mix(vec3f(.02,.24,1),vec3f(1,.14,.01),min(1.,length(b.v.xyz)/12.));
  var col=mix(b.color.rgb,heat,select(max(view.screen.w,.15*min(1.,length(b.v.xyz)/19.)),0.,star>=27.))*b.info.y;
  var pixel=uv*width;
+ var stretchAxis=vec2f(0.);
+ var stretchAmount=0.;
+ if(star==1. || star==27.){
+  for(var h=1u;h<=min(holes[0],16u);h++){
+   let hole=data[holes[h]];
+   if(hole.p.w<=0. || hole.color.w!=2.){continue;}
+   let delta=hole.p.xyz-b.p.xyz;
+   let dist=length(delta);
+   let rt=hole.v.w*2.8*pow(max(hole.p.w,1.)/max(b.p.w,.4),1./3.);
+   let amount=clamp((rt*2.1-dist)/(rt*1.1),0.,1.);
+   if(amount>stretchAmount){
+    let hp=view.matrix*vec4f(hole.p.xyz,1.);
+    if(hp.w>0. && p.w>0.){
+     let dir=(hp.xy/hp.w-p.xy/p.w)*view.screen.xy;
+     if(length(dir)>.001){
+      stretchAxis=normalize(dir);
+      stretchAmount=amount;
+     }
+    }
+   }
+  }
+ }
+ if(debris){
+  let vp=view.matrix*vec4f(b.p.xyz+b.v.xyz*.08,1.);
+  if(vp.w>0. && p.w>0.){
+   let dir=(vp.xy/vp.w-p.xy/p.w)*view.screen.xy;
+   if(length(dir)>.001){
+    stretchAxis=normalize(dir);
+    stretchAmount=clamp(length(b.v.xyz)*.045,.15,.55);
+   }
+  }
+ }
  let nh=min(holes[0],16u);
  let planetBase=1u+nh;
  let np=select(0u,min(holes[planetBase],32u),arrayLength(&holes)>planetBase);
@@ -54,7 +90,7 @@ struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec
     let hot=close*min(1.,speed*.073);
     col=mix(col,vec3f(1.,.43+.43*hot,.12+.5*hot)*b.info.y,hot*(1.-view.screen.w));
     let hp=view.matrix*vec4f(hole.p.xyz,1.);
-    if(hp.w>0. && p.w>0.){
+    if(!debris && hp.w>0. && p.w>0.){
       let dv=(view.matrix*vec4f(relative,0.));
       let velocity=(dv.xy-dv.w*p.xy/p.w)*view.screen.xy*.5/p.w;
       let len=length(velocity);
@@ -75,10 +111,23 @@ struct Out{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) col:vec
     }
   }
  }
- return Out(vec4f(p.xy+pixel*2./view.screen.xy*p.w,p.zw),uv,vec4f(col,star));
+ if(stretchAmount>0.){
+  let along=1.+stretchAmount*(select(1.7,1.15,star==0.));
+  let side=vec2f(-stretchAxis.y,stretchAxis.x);
+  let across=select(1./sqrt(along),1.,star==0.);
+  pixel=stretchAxis*(dot(pixel,stretchAxis)*along)+side*(dot(pixel,side)*across);
+ }
+ if(debris){col*=1.05;}
+ return Out(vec4f(p.xy+pixel*2./view.screen.xy*p.w,p.zw),uv,vec4f(col,select(select(star,-1.,debris),-2.,gas)));
 }
 @fragment fn fs(o:Out)->@location(0) vec4f{
  let d=dot(o.uv,o.uv);
+ if(o.col.w < -1.5){return vec4f(o.col.rgb*(.012*exp(-d*22.)+.48*exp(-d*2700.)),1.);}
+ if(o.col.w<0.){
+  let streak=exp(-d*16.);
+  let core=exp(-d*150.);
+  return vec4f(o.col.rgb*(streak*.42+core*1.25),1.);
+ }
  var core=.18*exp(-d*18.)+.62*exp(-d*160.)+1.4*exp(-d*900.)+6.2*exp(-d*5200.);
  if(o.col.w==27.){core=.28*exp(-d*8.)+.7*exp(-d*70.)+1.2*exp(-d*420.);}
  if(o.col.w==28.){core=.35*exp(-d*28.)+1.1*exp(-d*240.)+2.4*exp(-d*1800.);}

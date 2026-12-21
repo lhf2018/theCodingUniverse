@@ -1,17 +1,19 @@
 import accrete from "./accrete.wgsl?raw";
 import { holeIndices, majorCount, starIndices, SYSTEM } from "../system";
+import { CLOUD, HALO, haloV2 } from "../wonders";
 import type { Backend, State } from "../core";
-import { S, compact } from "../core";
+import { S, compact, dt } from "../core";
 import type { Camera } from "../renderer/camera";
 import { encode } from "../rules/math";
 import step from "./step.wgsl?raw";
 import tree from "./tree.wgsl?raw";
-import { burst, disrupt, forge } from "../stellar";
+import { burst, canTear, DEBRIS_AGE, disrupt, disruptions, forge, isDebris } from "../stellar";
 import draw from "./draw.wgsl?raw";
 import prep from "./prep.wgsl?raw";
 import local from "./local.wgsl?raw";
 
 const HEADER = 32;
+const READBACK_LIMIT = 32768;
 const TREE_LEAVES = 2097152;
 const TREE_NODES = 2396745;
 const TREE_INTERNAL = 299593;
@@ -116,6 +118,7 @@ export class GPU implements Backend {
   private encoded = new Float32Array(0);
   active = 0;
   dirty = true;
+  private checkInitialTides = true;
   lost = false;
   constructor(
     public d: GPUDevice,
@@ -137,7 +140,7 @@ export class GPU implements Backend {
     });
     this.paramBytes = 4096;
     this.view = d.createBuffer({
-      size: 80,
+      size: 96,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.holes = d.createBuffer({ size: 4, usage: storage });
@@ -280,6 +283,7 @@ export class GPU implements Backend {
     this.pendingCaptures = 0;
     this.pendingHits = 0;
     this.dirty = true;
+    this.checkInitialTides = true;
     this.forgeToken++;
     this.forgeDone = undefined;
     this.forgeBase = undefined;
@@ -449,9 +453,8 @@ export class GPU implements Backend {
       this.dirty = false;
     }
   }
-  private pack(w: State) {
+  private pack(w: State, stars: number[]) {
     const r = w.r,
-      stars = starIndices(w.data),
       fields = r.fields.flatMap((f) => [
         ...f.p,
         f.r,
@@ -504,7 +507,7 @@ export class GPU implements Backend {
       r.B,
       0,
       r.coulomb ?? 0,
-      r.forge ?? 0,
+      w.preset === HALO ? r.halo * haloV2 : 0,
       r.jets ?? 1,
     ]);
     const count = w.data.length / S;
@@ -580,8 +583,8 @@ export class GPU implements Backend {
   private uploadDrawHoles(w: State) {
     const ids = holeIndices(w.data).slice(0, 16);
     const planets: number[] = [];
-    if (w.preset === SYSTEM)
-      for (let i = 0; i < Math.min(w.data.length, 32 * S); i += S)
+    if (w.preset === SYSTEM || w.preset === 13)
+      for (let i = 0; i < (w.preset === SYSTEM ? Math.min(w.data.length, 32 * S) : w.data.length) && planets.length < 32; i += S)
         if (w.data[i + 19] >= 3 && w.data[i + 19] <= 26 && w.data[i + 3] > 0)
           planets.push(i / S);
     const packed = new Uint32Array(2 + ids.length + planets.length);
@@ -592,11 +595,44 @@ export class GPU implements Backend {
     this.d.queue.writeBuffer(this.drawHoles, 0, packed);
   }
   async run(w: State, n: number) {
+    while (n > 0) {
+      let stars = starIndices(w.data);
+      // A freshly placed hole can already have a planet inside its Roche limit.
+      if (this.checkInitialTides) {
+        this.checkInitialTides = false;
+        if (disrupt(w, disruptions(w, stars))) {
+          this.dirty = true;
+          stars = starIndices(w.data);
+        }
+      }
+      const a = w.data;
+      const holes = stars.filter(j => a[j * S + 19] === 2 && a[j * S + 3] > 0);
+      const tidal = holes.length > 0 && stars.some(j => canTear(a[j * S + 19]));
+      // If a body could reach the capture sphere within this batch, inspect
+      // each step before the next capture pass can remove it.
+      let steps = n;
+      if (tidal && n > 1) {
+        const travel = 2 * (w.r.limit || Infinity) * n * dt;
+        if (stars.some(j => {
+          const i = j * S;
+          if (!canTear(a[i + 19]) || a[i + 3] <= 0) return false;
+          return holes.some(id => {
+            const h = id * S;
+            return Math.hypot(a[i] - a[h], a[i + 1] - a[h + 1], a[i + 2] - a[h + 2])
+              <= a[h + 7] + travel;
+          });
+        })) steps = 1;
+      }
+      await this.batch(w, steps, stars, holes, tidal);
+      n -= steps;
+    }
+  }
+  private async batch(w: State, n: number, stars: number[], holeIds: number[], tidal: boolean) {
     this.prepare(w);
-    this.pack(w);
+    this.pack(w, stars);
     let { d } = this,
       r = w.r;
-    const holes = holeIndices(w.data).length > 0,
+    const holes = holeIds.length > 0,
       local = !!(r.life || r.repel || r.collision),
       major = majorCount(w.data);
     d.queue.writeBuffer(this.tally, 0, new Uint32Array([0, 0, 0, 0]));
@@ -723,20 +759,28 @@ export class GPU implements Backend {
       pass.dispatchWorkgroups(1);
     }
     pass.end();
-    const holeIds = holes ? holeIndices(w.data).slice(0, 16) : [];
-    const bytes = holeIds.length
-      ? holeIds.length * S * 4
+    // Meshes, trails and Roche crossings need current positions, not the
+    // ~400 ms diagnostics snapshot. Keep large worlds on sparse readback.
+    const trails = holes && w.ruptures?.some(e => (w.tick - e.tick) * dt < -DEBRIS_AGE);
+    const full = live <= READBACK_LIMIT && (tidal || trails);
+    const ids = full ? [] : tidal ? stars.slice(0, READBACK_LIMIT) : holeIds.slice(0, 16);
+    if (!full && trails) {
+      for (let i = 0; i < w.data.length && ids.length < READBACK_LIMIT; i += S)
+        if (isDebris(w.data, i)) ids.push(i / S);
+    }
+    const bytes = full ? w.data.byteLength : ids.length
+      ? ids.length * S * 4
       : w.preset === SYSTEM
         ? Math.min(major, 32) * S * 4
         : 0;
     const extra = 16;
     if (bytes || holes || local || r.formula) {
       this.primaries ??= d.createBuffer({
-        size: 32768 * S * 4 + 16,
+        size: READBACK_LIMIT * S * 4 + 16,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-      if (holeIds.length)
-        holeIds.forEach((id, i) =>
+      if (ids.length)
+        ids.forEach((id, i) =>
           encoder.copyBufferToBuffer(
             this.pair[this.active],
             id * S * 4,
@@ -762,9 +806,9 @@ export class GPU implements Backend {
       const mapSize = bytes + extra;
       await small.mapAsync(GPUMapMode.READ, 0, mapSize);
       const data = small.getMappedRange(0, mapSize);
-      if (holeIds.length) {
-        const src = new Float32Array(data, 0, holeIds.length * S);
-        holeIds.forEach((id, i) =>
+      if (ids.length) {
+        const src = new Float32Array(data, 0, ids.length * S);
+        ids.forEach((id, i) =>
           w.data.set(src.subarray(i * S, i * S + S), id * S),
         );
       } else if (bytes) w.data.set(new Float32Array(data, 0, bytes / 4));
@@ -774,6 +818,19 @@ export class GPU implements Backend {
       const bad = counts[2];
       small.unmap();
       if (bad) throw Error("公式出现无效数值，检查除零和函数定义域");
+      if (tidal) {
+        const born = disruptions(w, stars);
+        if (born.length) {
+          // Never upload stale background particles after changing the array size.
+          if (!full) await this.sync(w, true);
+          else {
+            disrupt(w, born);
+            compact(w);
+            this.commitCounts(w);
+            this.reset();
+          }
+        }
+      }
     } else await d.queue.onSubmittedWorkDone();
   }
   private startForge(w: State) {
@@ -846,7 +903,12 @@ export class GPU implements Backend {
     }
     return changed ? done.made : 0;
   }
-  async sync(w: State) {
+  private commitCounts(w: State) {
+    w.hits += this.pendingHits;
+    w.captured = (w.captured ?? 0) + this.pendingCaptures;
+    this.pendingHits = this.pendingCaptures = 0;
+  }
+  async sync(w: State, checkTides = false) {
     if (this.dirty || !this.read || !this.boundSize) return;
     if (this.boundSize !== w.data.byteLength) return;
     const read = this.read,
@@ -863,18 +925,10 @@ export class GPU implements Backend {
     const incoming = new Float32Array(read.getMappedRange(0, this.boundSize));
     w.data.set(incoming);
     read.unmap();
+    this.commitCounts(w);
     const removed = compact(w);
-    const torn = disrupt(w) + burst(w) + this.pollForge(w);
-    if (removed || torn) {
-      w.hits += this.pendingHits;
-      w.captured = (w.captured ?? 0) + this.pendingCaptures;
-      this.reset();
-    } else {
-      w.hits += this.pendingHits;
-      w.captured = (w.captured ?? 0) + this.pendingCaptures;
-      this.pendingHits = 0;
-      this.pendingCaptures = 0;
-    }
+    const torn = (checkTides ? disrupt(w) : 0) + burst(w) + this.pollForge(w);
+    if (removed || torn) this.reset();
     this.startForge(w);
   }
   draw(w: State, cam: Camera, heat: number) {
@@ -901,7 +955,7 @@ export class GPU implements Backend {
     d.queue.writeBuffer(
       this.view,
       0,
-      new Float32Array([...cam.matrix.elements, cam.w, cam.h, factor, heat]),
+      new Float32Array([...cam.matrix.elements, cam.w, cam.h, factor, heat, +(w.preset===CLOUD)]),
     );
     const encoder = d.createCommandEncoder();
     const pass = (

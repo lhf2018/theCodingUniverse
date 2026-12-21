@@ -1,7 +1,8 @@
 varying vec3 localPoint;
 varying vec3 worldPoint;
-uniform vec3 lightDir,base,axis;
-uniform float kind,lit,time,spin;
+varying vec3 worldNormal;
+uniform vec3 lightDir,base,axis,diskDir;
+uniform float kind,lit,time,spin,strain;
 float hash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
 }
@@ -36,7 +37,8 @@ vec3 rotateY(vec3 p,float a){
 }
 void main(){
  vec3 n=normalize(localPoint), V=normalize(cameraPosition-worldPoint);
- float mu=clamp(dot(n,V),0.,1.);
+ vec3 N=normalize(worldNormal);
+ float mu=clamp(dot(N,V),0.,1.);
  float rim=pow(1.-mu,3.);
  vec3 spun=rotateY(n,time*spin);
  vec3 p=spun*4.;
@@ -54,7 +56,7 @@ void main(){
   fire+=vec3(1.,.55,.18)*pow(rim,1.4)*.35;
   gl_FragColor=vec4(fire*base/vec3(1.,.675,.267),1.);return;
  }
- float incidence=dot(n,lightDir);
+ float incidence=dot(N,lightDir);
  float day=smoothstep(-.12,.28,incidence);
  float direct=pow(max(0.,incidence),.65);
  vec3 albedo=base,air=base;
@@ -73,7 +75,7 @@ void main(){
   float cloud=fbm(p*1.7+vec3(3.*fine,n.y*1.4,2.*h)+vec3(time*.04,0.,time*.02));
   float cover=smoothstep(.46,.68,cloud)*.94;
   albedo=mix(albedo,vec3(.98),cover);
-  glint=pow(max(0.,dot(reflect(-lightDir,n),V)),55.)*(1.-land)*(1.-cover);
+  glint=pow(max(0.,dot(reflect(-lightDir,N),V)),55.)*(1.-land)*(1.-cover);
   night=(1.-day)*land*(1.-cover)*smoothstep(.68,.86,fine)*.55;
   air=vec3(.28,.64,1.);
  }else if(kind==4.){
@@ -134,12 +136,31 @@ void main(){
    albedo=mix(albedo,vec3(.72,.28,.22),smoothstep(.58,.8,fbm(p*1.3+2.))* .55);
  }
  float atmosphere=kind>=2.&&kind<=8.? (kind==4.? .4 : 1.) : (kind==13.||kind==20.? .7 : .15);
- vec3 bumped=normalize(n+rocky*.18*vec3(fine-.5,h-.5,pits-.3));
+ vec3 bumped=normalize(N+rocky*.18*vec3(fine-.5,h-.5,pits-.3));
  float shade=mix(direct,pow(max(0.,dot(bumped,lightDir)),.65),rocky);
  vec3 c=albedo*(.093+lit*(.12*day+shade))+.6*glint*lit;
  c+=air*atmosphere*lit*(.055+.81*day)*pow(1.-mu,2.4);
  c+=vec3(1.,.78,.42)*night*lit;
  c+=vec3(.025,.044,.079)*rim;
  if(kind==3.) c+=air*pow(1.-mu,2.6)*lit*.62;
+ if(strain>0.){
+  float nearSide=max(0.,dot(N,diskDir));
+  float stress=strain*strain;
+  float tip=smoothstep(.42,1.,abs(n.x));
+  float heating=stress*(.25+.65*tip+.35*nearSide);
+  c*=1.-.35*stress;
+  c+=vec3(1.,.40,.12)*(.36*strain*nearSide+.65*heating*(rim+.26));
+  // Gas giants shed their atmospheres; only solid crusts develop faults.
+  if(kind<5. || kind>8.){
+   vec3 q=n*3.6+kind;
+   float fault=abs(noise3(q+1.45*noise3(q*2.2)+.28*noise3(q*5.))-0.5);
+   float open=smoothstep(.18,.85,stress*(.65+.52*tip)+.32*(h-.5));
+   float width=.009+.055*open;
+   float seam=1.-smoothstep(width*.35,width+.025,fault);
+   c+=open*(vec3(.87,.14,.015)*exp(-fault*10.)+vec3(1.,.60,.19)*seam);
+   float erosion=smoothstep(.62,1.,stress)*(.15+.85*tip);
+   if(erosion>.0 && fault<.16*erosion && fine>.53-.17*erosion) discard;
+  }
+ }
  gl_FragColor=vec4(c,1.);
 }

@@ -1,8 +1,9 @@
 import { majorCount } from "./system";
+import { HALO, LENS, WHITE, WORM, haloCore2, haloV2, lensDepth, sink, transit } from "./wonders";
 import { compile } from "./rules/math";
 import { compact, dt, S, type State, clamp } from "./core";
 import { buildTree, thetaOf, treeForce } from "./gravity";
-import { burst, disrupt, evolveStar, forge, inspire, isStar, tideAccel } from "./stellar";
+import { burst, canTear, disrupt, evolveStar, forge, inspire, isStar, tideAccel } from "./stellar";
 const key = (x: number, y: number, z: number) => x + 65536 * y + 4294967296 * z;
 const bins = new Map<number, number>();
 let next = new Int32Array(0);
@@ -181,6 +182,15 @@ export function step(w: State, out: Float32Array) {
       ax = r.fx,
       ay = r.fy,
       az = r.fz;
+    if (w.preset === HALO) {
+      const f = r.G * r.halo * haloV2 / (x*x + y*y + z*z + haloCore2);
+      ax -= x*f; ay -= y*f; az -= z*f;
+    } else if (w.preset === WHITE || w.preset === LENS) {
+      const jet = w.preset === WHITE;
+      const rx = jet ? x - sink[0] : x, rz = jet ? z : z - lensDepth;
+      const f = (jet ? 1400 : 420) / (rx*rx + y*y + rz*rz + (jet ? 1 : 4)) ** 1.5;
+      ax -= rx*f; ay -= y*f; az -= rz*f;
+    }
     if (treeMode) {
       const [tx, ty, tz] = treeForce(tree, a, i, r.G, r.soft, theta, r.range);
       ax += tx;
@@ -265,13 +275,14 @@ export function step(w: State, out: Float32Array) {
           az += (dz / dist) * extra;
         }
       }
-      if (a[j + 19] === 2 && isStar(a[i + 19]) && r.G > 0 && !expr) {
-        const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G);
+      if (a[j + 19] === 2 && canTear(a[i + 19]) && r.G > 0 && !expr) {
+        const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G, a[i + 7], a[i + 19] >= 3 && a[i + 19] <= 26);
         ax += tx;
         ay += ty;
         az += tz;
         const dist = Math.hypot(dx, dy, dz);
-        if (dist < a[j + 7] * 14) a[i + 7] = Math.min(a[i + 7] * 1.0008, a[i + 19] === 27 ? 6 : 3.2);
+        if (isStar(a[i + 19]) && dist < a[j + 7] * 14)
+          a[i + 7] = Math.min(a[i + 7] * 1.0008, a[i + 19] === 27 ? 6 : 3.2);
       }
     }
     if (treeMode) {
@@ -319,8 +330,8 @@ export function step(w: State, out: Float32Array) {
             ay += (a[j + 5] - a[i + 5]) * k;
             az += (a[j + 6] - a[i + 6]) * k;
           }
-          if (isStar(a[i + 19])) {
-            const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G);
+          if (canTear(a[i + 19])) {
+            const [tx, ty, tz] = tideAccel(dx, dy, dz, a[j + 3], a[j + 7], a[i + 3], r.G, a[i + 7], a[i + 19] >= 3 && a[i + 19] <= 26);
             ax += tx;
             ay += ty;
             az += tz;
@@ -470,23 +481,27 @@ export function step(w: State, out: Float32Array) {
     }
     out[i + 7] = a[i + 7];
     out[i + 14] = a[i + 14] + dt;
+    if(w.preset === WORM || w.preset === WHITE) transit(w,out,i);
     evolveStar(out, i);
   }
   w.tick++;
   w.data = out;
+  // Check before the next capture pass, including during long replay batches.
+  if (holes.length && stars.length > holes.length) disrupt(w);
 }
 const neighbors = Array.from({ length: 27 }, (_, i) =>
   key((i % 3) - 1, (Math.floor(i / 3) % 3) - 1, Math.floor(i / 9) - 1),
 );
 export function advance(w: State, n: number) {
+  // Handle a newly inserted hole before even the first half-step can capture a body.
+  if (n > 0) disrupt(w);
   let tmp: Float32Array = w.data.slice();
   while (n--) {
     let old = w.data;
     step(w, tmp);
-    tmp = old;
+    tmp = w.data.length === old.length ? old : new Float32Array(w.data.length);
   }
   compact(w);
-  disrupt(w);
   burst(w);
   forge(w);
 }

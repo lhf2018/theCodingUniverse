@@ -1,4 +1,5 @@
 import { names } from "./presets";
+import { wonders } from "./wonders";
 import { $ } from "./ui";
 
 const tours = [
@@ -15,12 +16,17 @@ const tours = [
   "打开天体导航，近看地球云层、土星环缝和靠近太阳的彗尾。",
   "对照红巨星、白矮星、中子星和脉冲星。脉冲星喷流会推开附近气体。",
   "两颗黑洞会逐渐靠近并合。靠近的恒星可能先被潮汐撕开。",
+  "行星和恒星靠近黑洞时会被拉成椭球，随后撕成朝向黑洞和远离黑洞的两股碎片流。",
+  ...wonders.map(w=>w.tip),
 ];
 
 export function showTour(preset: number) {
   const key = "genesis-tour-" + preset;
-  if (sessionStorage.getItem(key)) return;
   let el = document.getElementById("tour");
+  if (sessionStorage.getItem(key)) {
+    if(el) el.hidden=true;
+    return;
+  }
   if (!el) {
     el = document.createElement("div");
     el.id = "tour";

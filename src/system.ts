@@ -428,7 +428,11 @@ export function displayPosition(a: Float32Array, i: number): V {
   const p: V = [a[i], a[i + 1], a[i + 2]];
   const b = bodies[a[i + 19] - 3];
   if (b?.parent === undefined) return p;
-  const base = b.parent * S;
+  // Inserting a hole or removing a captured body changes particle slots.
+  let base = 0;
+  while (base < a.length && (a[base + 19] !== 3 + b.parent || a[base + 3] <= 0))
+    base += S;
+  if (base === a.length) return p;
   const dx = p[0] - a[base],
     dy = p[1] - a[base + 1],
     dz = p[2] - a[base + 2];

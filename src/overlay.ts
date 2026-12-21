@@ -1,4 +1,7 @@
 import { infall } from "./accretion";
+import { imagesAt, lensGeometry } from "./renderer/optics";
+import { LENS } from "./wonders";
+import { drawTidal } from "./renderer/tidal";
 import { createSky } from "./renderer/sky";
 import { bodies, SYSTEM, bodySize, displayPosition } from "./system";
 import { diagnostic } from "./analytics";
@@ -355,6 +358,7 @@ export function overlay(t: Tools) {
       ctx.restore();
     }
     if (e.blackHole && layers.infall) drawInfall(e.w, c, ctx);
+    if (e.blackHole) drawTidal(e.w, c, ctx);
     for (let i = 0; i < a.length; i += S) {
       if (a[i + 19] !== 30 || a[i + 3] <= 0) continue;
       const [x, y, z] = c.project(a[i], a[i + 1], a[i + 2]);
@@ -388,7 +392,10 @@ export function overlay(t: Tools) {
             depth = m[3] * a[i] + m[7] * a[i + 1] + m[11] * a[i + 2] + m[15];
           if (depth <= 0) continue;
         }
-        if (t.ids.has(a[i + 15]) && a[i + 19] < 3) circle(x, y, 8, "#66f3ff");
+        if (t.ids.has(a[i + 15]) && a[i + 19] < 3) {
+          const lens=e.w.preset===LENS ? lensGeometry(c,e.w.r.lens) : undefined;
+          for(const [px,py] of imagesAt(lens,x,y)) circle(px,py,8,"#66f3ff");
+        }
       }
     if (!clean && t.mode && t.visible) {
       let [x, y] = t.mouse,

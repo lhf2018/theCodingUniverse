@@ -9,7 +9,7 @@ import { editor } from "./rules/editor";
 import "./style.css";
 import { Engine } from "./engine";
 import { Tools } from "./tools";
-import { create, names, descriptions, distances } from "./presets";
+import { create, names, descriptions } from "./presets";
 import {
   layout,
   click,
@@ -25,6 +25,8 @@ import {
 import { overlay, layers } from "./overlay";
 import { applyShare, applyShareCamera, readShare } from "./share";
 import { showTour } from "./tour";
+import { isWonder, WORM, wonders } from "./wonders";
+import { wonderBar } from "./wonder-ui";
 import { S, dt } from "./core";
 layout();
 const e = new Engine($("world")),
@@ -32,6 +34,9 @@ const e = new Engine($("world")),
 const shared = readShare();
 if (shared) applyShare(e, shared);
 if (innerWidth < 900) document.body.classList.add("shut");
+matchMedia("(max-width: 900px)").addEventListener("change", ({matches}) => {
+  if (matches) document.body.classList.add("shut");
+});
 const draw = overlay(t),
   history = timeline(e),
   stats = analytics(e, t);
@@ -42,7 +47,7 @@ e.sampled = () => {
   history.mark();
 };
 let playing = false,
-  amount = e.w.data.length / S,
+  amount = isWonder(e.w.preset) ? (shared?.n ?? 20000) : e.w.data.length / S,
   seed = 41027;
 function suspendExperiment(){
   const resumeTimeline=history.suspend();
@@ -81,6 +86,7 @@ click("backExperiment",leaveSystem);
 function start(preset: number, chaos = false) {
   e.act(() => {
     const w = create(preset, amount, seed, chaos);
+    if (innerWidth <= 900 && isWonder(preset)) document.body.classList.add("shut");
     w.r.samples = amount >= 500000 ? 64 : e.profile;
     if(preset===SYSTEM && e.w.preset!==SYSTEM)previous=suspendExperiment();
     e.change(w);
@@ -93,6 +99,14 @@ function start(preset: number, chaos = false) {
   $("pop").hidden = true;
 }
 const amounts = [5000, 20000, 100000, 500000, 1000000];
+if (isWonder(e.w.preset) && !amounts.includes(amount)) amounts.push(amount);
+const observations = wonderBar(e, start);
+click("wonders", () => {
+  popup("宇宙奇观", '<div class="gallery">'+wonders.map((w,i)=>
+    '<button id="visit'+i+'" class="'+(e.w.preset===WORM+i?'on':'')+'"><img src="/wonders/'+w.key+'.jpg" alt=""><b>'+w.name+'</b><small>'+w.description+'</small></button>'
+  ).join("")+'</div>');
+  wonders.forEach((_,i)=>click("visit"+i,()=>start(WORM+i)));
+});
 click("preset", () => {
   popup(
     "实验预设",
@@ -100,14 +114,14 @@ click("preset", () => {
       "模拟规模",
       "amount",
       amounts.map((x) => x.toLocaleString()),
-      amounts.indexOf(amount),
+      Math.max(0,amounts.indexOf(amount)),
     ) +
       num("随机种子", "seed", seed, 1, 4294967295) +
       "<hr>" +
       names
         .map(
           (name, i) =>
-            '<button id="choose' +
+            (i===WORM?'<hr><h4>宇宙奇观</h4>':'')+'<button id="choose' +
             i +
             '">' +
             name +
@@ -234,6 +248,7 @@ click("help", () =>
 );
 const two = (x: number) => String(Math.floor(x)).padStart(2, "0");
 e.frameHook = () => {
+  observations.frame();
   const pending = e.backend === e.gpu ? (e.gpu?.pendingCaptures ?? 0) : 0;
   $("sink").hidden = !e.blackHole;
   if (e.blackHole) {
@@ -313,12 +328,13 @@ e.failure = toast;
 let lastPreset = -1;
 e.update = () => {
   if (e.w.preset !== lastPreset) {
-    if (lastPreset === SYSTEM || e.w.preset === SYSTEM)
-      layers.grid = e.w.preset !== SYSTEM;
+    if (lastPreset === SYSTEM || e.w.preset === SYSTEM || isWonder(lastPreset) || isWonder(e.w.preset))
+      layers.grid = e.w.preset !== SYSTEM && !isWonder(e.w.preset);
     lastPreset = e.w.preset;
     showTour(e.w.preset);
   }
   seed = e.w.seed;
+  observations.render();
   t.ids.clear();
   t.follow = t.com = false;
   t.choose(0);

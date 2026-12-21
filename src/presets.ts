@@ -1,4 +1,5 @@
 import { SYSTEM, design, bodies } from "./system";
+import { isWonder, makeWonder, wonders } from "./wonders";
 import { palette, defaults, put, rng, S, type State, type V } from "./core";
 import { DWARF, GIANT, NEUTRON, PULSAR } from "./stellar";
 export const names = [
@@ -15,6 +16,8 @@ export const names = [
   "太阳系",
   "致密天体",
   "双黑洞并合",
+  "潮汐撕裂",
+  ...wonders.map(w=>w.name),
 ];
 export const descriptions = [
   "两座旋转星盘与各自的矮伴星系，观察潮汐与物质交换。",
@@ -30,16 +33,20 @@ export const descriptions = [
   "太阳、行星、卫星、矮行星、彗星，以及小行星带和柯伊伯带。",
   "红巨星、白矮星、中子星和脉冲星，周围有稀薄星场。",
   "两颗黑洞互相绕转并逐渐靠近，最终并合。",
+  "行星和恒星靠近黑洞，被潮汐拉长并撕成两股碎片流。",
+  ...wonders.map(w=>w.description),
 ];
-export const distances = [122, 100, 76, 96, 5, 125, 84, 103, 112, 116, 138, 72, 64];
+export const distances = [122, 100, 76, 96, 5, 125, 84, 103, 112, 116, 138, 72, 64, 92, ...wonders.map(w=>w.distance)];
 export function create(
   preset = 0,
   n = 20000,
   seed = 41027,
   chaos = false,
 ): State {
+  if(isWonder(preset)) return makeWonder(preset,n,seed);
   if (preset === 4) n = 3;
   if (preset === 11 || preset === 12) n = Math.min(n, 2800);
+  if (preset === 13) n = Math.max(4, Math.min(n, 2800));
   if (preset === SYSTEM) n = Math.max(bodies.length, n);
   const a = new Float32Array(n * S),
     r = defaults(),
@@ -248,6 +255,33 @@ export function create(
         0.8 + u(),
       );
     }
+  } else if (preset === 13) {
+    r.soft = 0.3;
+    r.forge = 0;
+    put(a, 0, 1, [0, 0, 0], [0, 0, 0], 900, 0xffaa64, 2, 0, 1, 2);
+    // Earth-like planet on an inbound path, outside its tidal radius.
+    put(a, 1, 2, [42, 14, 1], [-3.6, 2.4, 0.1], 0.72, 0x3a7bd5, 0.42, 0, 1, 6);
+    // A star approaching from the other side.
+    put(a, 2, 3, [-46, -19, -1], [2.6, -0.5, 0], 20, 0xffc47a, 1.15, 0, 1.4, 1);
+    // A rocky planet following a wider arc.
+    put(a, 3, 4, [16, -48, 3], [1.8, 3.2, -0.2], 0.04, 0xc1440e, 0.38, 0, 1, 7);
+    for (let i = 4; i < n; i++) {
+      const t = u() * tau,
+        d = 4 + u() * 24,
+        speed = Math.sqrt(900 / d) * (0.7 + 0.2 * u());
+      put(
+        a,
+        i,
+        i + 1,
+        [Math.cos(t) * d, Math.sin(t) * d * 0.45, Math.sin(t) * d * 0.28 + (u() - 0.5) * 0.8],
+        [-Math.sin(t) * speed, Math.cos(t) * speed * 0.45, Math.cos(t) * speed * 0.28],
+        6 / n,
+        u() < 0.6 ? 0xff8a3a : 0xffe0b0,
+        0.03,
+        0,
+        0.55 + u() * 0.8,
+      );
+    }
   } else if (preset === 4) {
     r.soft = 0.001;
     r.limit = 0;
@@ -387,7 +421,7 @@ export function create(
       }
     }
   }
-  if (preset !== SYSTEM && preset !== 4 && preset !== 5) r.forge = 0.55;
+  if (preset !== SYSTEM && preset !== 4 && preset !== 5 && preset !== 13) r.forge = 0.55;
   return { data: a, r, tick: 0, preset, seed, next: n + 1, hits: 0 };
 }
 export function lifeMatrix() {

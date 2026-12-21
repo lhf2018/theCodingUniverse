@@ -7,7 +7,7 @@ try {
   const result = await p.evaluate(async () => {
     const { create } = await import("/src/presets.ts");
     const { advance } = await import("/src/physics.ts");
-    const { setup } = await import("/src/compute/backend.ts");
+    const { CPU, setup } = await import("/src/compute/backend.ts");
     const { put, S } = await import("/src/core.ts");
     const gpu = await setup(document.createElement("canvas"));
     if (!gpu) return { skip: true };
@@ -34,6 +34,7 @@ try {
       };
     }
     const cases = [];
+    cases.push(await compare("dark-halo", () => create(17, 48), 20, 0.002));
     cases.push(
       await compare("holes-not-first", () => {
         const w = create(1, 8);
@@ -183,6 +184,30 @@ try {
         return w;
       }, 8, 0.03),
     );
+    // Both planets would be inside the capture sphere before the end of
+    // their respective four-step batches. No explicit sync between batches.
+    for (const backend of [new CPU(), gpu]) {
+      const w = create(13, 4);
+      w.data = w.data.slice(0, 3 * S);
+      put(w.data, 1, 2, [3.3, 0, 0], [-90, 0, 0], 1, 0x3399ff, 0.1, 0, 1, 6);
+      put(w.data, 2, 3, [-6.6, 0, 0], [90, 0, 0], 1, 0xff5522, 0.1, 0, 1, 7);
+      const next = w.next;
+      backend.reset();
+      await backend.run(w, 4);
+      if (w.next !== next + 109 || w.ruptures?.length !== 1)
+        throw Error(`${backend.label}: first tidal crossing missed`);
+      await backend.run(w, 4);
+      if (w.next !== next + 218 || w.ruptures?.length !== 2)
+        throw Error(`${backend.label}: second tidal crossing missed`);
+      await backend.sync(w);
+      const ids = w.data.filter((_, i) => i % S === 15);
+      cases.push({
+        label: `tidal-crossings-${backend.label}`,
+        ticks: w.ruptures.map(e => e.tick),
+        ok: new Set(ids).size === ids.length && w.data.every(Number.isFinite) &&
+          w.captured + ids.length === 3 + 218,
+      });
+    }
     return { cases };
   });
   console.log(result);

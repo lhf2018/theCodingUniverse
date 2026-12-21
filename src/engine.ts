@@ -6,16 +6,20 @@ import { GL } from "./renderer/gl";
 import { Camera } from "./renderer/camera";
 import { dt, S, type Backend, type State } from "./core";
 import { create, distances } from "./presets";
+import { WORM, isWonder, usesOptics, wonders } from "./wonders";
+const query = new URLSearchParams(location.search);
+function initialWorld() {
+  const index = wonders.findIndex(w => query.has(w.key));
+  if (index >= 0) return create(WORM + index);
+  if (query.has("blackhole")) return create(3);
+  if (query.has("system")) return create(SYSTEM, query.has("dense") ? 100000 : 20000);
+  if (query.has("compact")) return create(11);
+  if (query.has("merger")) return create(12);
+  if (query.has("tide")) return create(13);
+  return create();
+}
 export class Engine {
-  w = new URLSearchParams(location.search).has("blackhole")
-    ? create(3)
-    : new URLSearchParams(location.search).has("system")
-      ? create(SYSTEM, location.search.includes("dense") ? 100000 : 20000)
-      : new URLSearchParams(location.search).has("compact")
-        ? create(11)
-        : new URLSearchParams(location.search).has("merger")
-          ? create(12)
-          : create();
+  w = initialWorld();
   rendererName = rendererName();
   get profile() {
     return this.w.r.samples ?? 64;
@@ -23,6 +27,7 @@ export class Engine {
   get reason() {
     const r = this.w.r;
     if (forceCPU) return "网址指定 CPU 调试模式";
+    if (usesOptics(this.w.preset)) return "奇观光学渲染与粒子计算";
     if (!this.gpu || this.gpu.lost) return "未获得硬件 WebGPU";
     if (this.compare) return "同步对照";
     const stars = this.w.data.length / S;
@@ -104,10 +109,15 @@ export class Engine {
       /nvidia|amd/i.test(this.gpu.adapter)
     )
       this.w.r.samples = 256;
-    this.cam.reset(distances[this.w.preset]);
+    this.resetCamera();
     requestAnimationFrame(this.loop);
   }
+  resetCamera() {
+    const fit = isWonder(this.w.preset) ? Math.max(1, innerHeight / innerWidth) : 1;
+    this.cam.reset(distances[this.w.preset] * fit);
+  }
   get algorithm() {
+    if (usesOptics(this.w.preset) && !this.w.r.G && !this.w.r.formula) return "固定场与粒子轨迹";
     return this.w.data.length / S <= 8 * this.profile
       ? "精确 N-body"
       : this.backend === this.cpu
@@ -124,7 +134,7 @@ export class Engine {
     this.countHoles();
     this.debt = 0;
     this.gpu?.reset();
-    this.cam.reset(distances[w.preset]);
+    this.resetCamera();
     this.update();
   }
   single() {

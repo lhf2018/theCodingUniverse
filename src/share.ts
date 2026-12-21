@@ -1,6 +1,7 @@
 import { defaults, type Rules } from "./core";
 import { create, names } from "./presets";
 import type { Engine } from "./engine";
+import { validWonderRules } from "./wonders";
 
 export type Share = {
   preset: number;
@@ -21,6 +22,10 @@ const keys = [
   "forge",
   "jets",
   "accretion",
+  "throat",
+  "cone",
+  "lens",
+  "halo",
 ] as const;
 
 export function readShare(): Share | undefined {
@@ -38,6 +43,7 @@ export function readShare(): Share | undefined {
     if (value !== null && Number.isFinite(+value))
       (rules as Record<string, number>)[key] = +value;
   }
+  if (!validWonderRules(rules)) return;
   return {
     preset,
     n: Math.max(3, Math.min(1000000, Math.round(n))),

@@ -16,8 +16,11 @@ export class CPU implements Backend {
         if (typeof data === "string") return reject(Error(data));
         w.tick = data.tick;
         w.data = data.data;
+        w.next = data.next;
+        w.ruptures = data.ruptures;
         w.hits = data.hits;
         w.captured = data.captured;
+        w.transits = data.transits;
         resolve();
       };
       worker.onerror = reject;

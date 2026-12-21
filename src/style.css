@@ -894,7 +894,11 @@ body:has(.split) #notice {
 }
 #sink {
   top: calc(var(--bar) + 12px);
+  width: max-content;
+  max-width: 95vw;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 14px;
   padding: 5px 10px 5px 14px;
@@ -930,9 +934,6 @@ body:has(.split) #notice {
   #sink {
     gap: 5px;
     font-size: 10px;
-    max-width: 95vw;
-    flex-wrap: wrap;
-    justify-content: center;
   }
   #sink strong {
     font-size: 11px;
@@ -947,11 +948,92 @@ body:has(.split) #notice {
     bottom: calc(var(--bottom) + 105px);
   }
 }
-body:has(#tool:not([hidden])) #sink {
+#tool:has(~ #wonderBar:not([hidden])),
+:where(#wonderBar:not([hidden])) ~ #sink {
+  top: calc(var(--bar) + 65px);
+}
+#tool:not([hidden]) ~ #sink {
   top: auto;
   bottom: calc(var(--bottom) + 54px);
 }
+#tool:not([hidden]) ~ #tour {
+  display: none;
+}
+#tool:has(~ #sink:not([hidden])) {
+  max-height: max(80px, 100vh - var(--bar) - var(--bottom) - 185px);
+}
+#tool:not([hidden]) ~ #sink:not([hidden]) ~ #notice {
+  bottom: calc(var(--bottom) + 110px);
+}
 #backExperiment{color:#a0eff6;background:#153140;padding:7px 9px 7px 4px;gap:3px}
+#wonders {
+  color: #abdfff;
+  background: linear-gradient(115deg,#102834,#1e203a);
+  border: 1px solid #30516a;
+  padding: 7px 11px;
+}
+#wonders:hover, #wonders.on { color: #95f7ff; border-color: #53bfd5; }
+#pop:has(.gallery) { width: min(820px,94vw); }
+.gallery { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+.gallery button {
+  border: 1px solid #25384c;
+  background: #101a28;
+  text-align: left;
+  white-space: normal;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0 0 14px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.gallery button:hover,.gallery button.on {border-color:var(--cyan); background:#122839}
+.gallery img {width:100%; aspect-ratio: 1.8; object-fit:cover}
+.gallery b, .gallery small {margin: 0 13px}
+.gallery b {color:#e5f4ff; font-size:15px; margin-top:5px}
+.gallery small {font-size:12px; line-height:1.6; color:#9cb1c9}
+#wonderBar {
+  top:calc(var(--bar) + 12px);
+  left:calc(50% - var(--r) / 2 + 36px);
+  transform:translateX(-50%);
+  z-index:5;
+  display:flex;
+  align-items:center;
+  gap:16px;
+  padding:4px 9px 4px 16px;
+  white-space:nowrap;
+  background:#091320e8;
+}
+.shut #wonderBar { left:50% }
+#wonderBar strong {color:#7ee6ff;font-family:inherit;font-size:12px}
+#wonderBar input {width:110px;margin:0 4px}
+#wonderBar output {width:34px}
+#wonderAction {background:#1d2e42; font-size:12px; padding:5px 9px}
+#wonderAction svg {width:14px;height:14px}
+@media(max-width:1230px){
+  #wonders {font-size:0;gap:0;padding:7px}
+}
+@media(max-width:900px){
+  .gallery {grid-template-columns:repeat(2,1fr);gap:8px}
+  body:not(.shut) #wonderBar {display:none}
+  body:has(#wonderBar:not([hidden])) #open {top:calc(var(--bar) + 64px); right:8px}
+  #wonderBar {left:50%; max-width:96vw;gap:8px;padding:3px 7px}
+  #wonderBar input {width: min(16vw,95px);margin:0}
+  #wonderBar label {gap:4px}
+  #wonderBar strong,#wonderBar label,#wonderBar output {font-size:11px}
+  #tour {left:72px;bottom:calc(var(--bottom) + 55px);max-width:calc(100vw - 80px)}
+}
+@media(max-width:500px){
+  header {gap:4px}
+  header:has(#wonders) .logo, header:has(#wonders) .tele #running {display:none}
+  #wonders {font-size:12px;gap:4px}
+  #wonders svg {display:none}
+  #preset {max-width:36vw}
+  #name {overflow:hidden;text-overflow:ellipsis}
+  #wonderAction svg {display:none}
+  #wonderBar {flex-wrap:wrap;justify-content:center;width:max-content}
+  .gallery small,.gallery b {margin:0 8px}
+}
 .systemActions{display:flex;gap:6px;margin:0 0 12px}
 .systemActions button{flex:1;padding:9px}
 @media(max-width:640px){

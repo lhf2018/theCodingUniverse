@@ -283,13 +283,15 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
        let q=max(0.,1.-dist/max(16.,hole.v.w*12.));
        acc+=(hole.v.xyz-b.v.xyz)*u[15]*q*q;
      }
-     if((b.color.w==1. || b.color.w==27.) && dist>1e-4){
-       let rt=hole.v.w*2.8*pow(max(hole.p.w,1.)/max(b.p.w,.4),1./3.);
+     if((b.color.w==1. || b.color.w==27. || (b.color.w>=3. && b.color.w<=26.)) && dist>1e-4){
+       let planet=b.color.w>=3. && b.color.w<=26.;
+       let scale=select(hole.v.w,b.v.w,planet && b.v.w>0.);
+       let rt=scale*2.8*pow(max(hole.p.w,1.)/max(b.p.w,select(.4,.01,planet)),1./3.);
        if(dist<rt*1.85){
          let tq=min(2.4,pow(rt/dist,3.));
          acc+=delta/dist*(hole.p.w*u[0]*.045*tq/dist);
        }
-       if(dist<hole.v.w*14.){b.v.w=min(b.v.w*1.0008,select(3.2,6.,b.color.w==27.));}
+       if((b.color.w==1. || b.color.w==27.) && dist<hole.v.w*14.){b.v.w=min(b.v.w*1.0008,select(3.2,6.,b.color.w==27.));}
      }
    }
  }
@@ -377,6 +379,8 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
     acc+=cross(axis,delta)*strength*(1.-length(delta)/radius)/radius;
   }
  }
+ // Cored logarithmic halo potential, core radius 6. Slot 30 holds v_flat².
+ if(u[30]!=0.){acc-=mid*(u[0]*u[30]/(dot(mid,mid)+36.));}
  var v=(b.v.xyz+acc*dt)*exp(-u[3]*dt);
  if(u[9]>0. && length(v)>u[9]){v=normalize(v)*u[9];}
  var x=mid*(1.+u[11]*dt)+v*(dt-h);

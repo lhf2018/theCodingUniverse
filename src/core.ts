@@ -30,6 +30,10 @@ export function defaults() {
     coulomb: 0,
     forge: 0,
     jets: 1,
+    throat: 6,
+    cone: 34,
+    lens: 1,
+    halo: 1,
     low: 0.001,
     high: 100000,
     matrix: Array(36).fill(0) as number[],
@@ -49,6 +53,8 @@ export type State = {
   next: number;
   hits: number;
   captured?: number;
+  transits?: number;
+  ruptures?: { tick: number; position: V }[];
 };
 export function rng(seed: number) {
   return () => {

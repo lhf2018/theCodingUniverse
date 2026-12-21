@@ -1,4 +1,5 @@
 import { majorCount } from "./system";
+import { HALO, usesOptics } from "./wonders";
 import { S, type State } from "./core";
 import type { Engine } from "./engine";
 import { $, click, popup } from "./ui";
@@ -77,6 +78,7 @@ export function measure(w: State) {
   const L = Math.hypot(lx, ly, lz);
   let potential = 0;
   if (
+    usesOptics(w.preset) || (w.preset===HALO && r.halo) ||
     r.power !== 2 ||
     r.formula ||
     r.bound ||

@@ -1,4 +1,5 @@
-import { put, S, type State, type V } from "./core";
+import { dt, put, S, type State, type V } from "./core";
+import { starIndices } from "./system";
 
 // Kind codes live in color.w. 0 is ordinary matter, 1 a star, 2 a black hole,
 // 3–26 the solar-system bodies. Compact remnants use the next free codes.
@@ -6,6 +7,7 @@ export const GIANT = 27;
 export const DWARF = 28;
 export const NEUTRON = 29;
 export const PULSAR = 30;
+export const BULGE = 31;
 
 export const stellarNames: Record<number, string> = {
   1: "恒星",
@@ -14,10 +16,21 @@ export const stellarNames: Record<number, string> = {
   [DWARF]: "白矮星",
   [NEUTRON]: "中子星",
   [PULSAR]: "脉冲星",
+  [BULGE]: "星系核球",
 };
 
 export function isStar(kind: number) {
   return kind === 1 || kind === GIANT;
+}
+// Stars, red giants and the solar-system bodies can be pulled apart by tides.
+export function canTear(kind: number) {
+  return isStar(kind) || (kind >= 3 && kind <= 26);
+}
+// Negative age marks a short-lived trail. The simulation advances it back to zero.
+export const DEBRIS_AGE = -16;
+export const FLASH_SECONDS = 1.2;
+export function isDebris(a: Float32Array, i: number) {
+  return a[i + 19] === 0 && a[i + 14] < 0 && a[i + 3] > 0;
 }
 export function isRemnant(kind: number) {
   return kind === DWARF || kind === NEUTRON || kind === PULSAR;
@@ -68,8 +81,15 @@ export function evolveStar(a: Float32Array, i: number) {
   }
 }
 
-export function rocheRadius(holeMass: number, holeR: number, starMass: number) {
-  return holeR * 2.8 * Math.cbrt(Math.max(holeMass, 1) / Math.max(starMass, 0.4));
+export function rocheRadius(
+  holeMass: number,
+  holeR: number,
+  starMass: number,
+  bodyR = 0,
+  planet = false,
+) {
+  const scale = planet && bodyR > 0 ? bodyR : holeR;
+  return scale * 2.8 * Math.cbrt(Math.max(holeMass, 1) / Math.max(starMass, planet ? 0.01 : 0.4));
 }
 
 export function tideAccel(
@@ -80,94 +100,148 @@ export function tideAccel(
   holeR: number,
   starMass: number,
   G: number,
+  bodyR = 0,
+  planet = false,
 ): V {
   const dist = Math.hypot(dx, dy, dz) || 1e-6;
-  const rt = rocheRadius(holeMass, holeR, starMass);
+  const rt = rocheRadius(holeMass, holeR, starMass, bodyR, planet);
   if (dist > rt * 1.85) return [0, 0, 0];
   const q = Math.min(2.4, (rt / dist) ** 3);
   const k = (G * holeMass * 0.045 * q) / dist;
   return [(dx / dist) * k, (dy / dist) * k, (dz / dist) * k];
 }
 
-export function disrupt(w: State) {
+// Both i and the entries in holes are float offsets. Use the same source for
+// deformation and breakup, even when two holes have different masses.
+export function tidalSource(w: State, i: number, holes: number[]) {
   const a = w.data;
-  const holes: number[] = [];
-  for (let i = 0; i < a.length; i += S)
-    if (a[i + 19] === 2 && a[i + 3] > 0) holes.push(i);
-  if (!holes.length) return 0;
-  const born: number[] = [];
-  for (let i = 0; i < a.length; i += S) {
-    if (!isStar(a[i + 19]) || a[i + 3] < 1) continue;
-    for (const h of holes) {
-      const dx = a[i] - a[h],
-        dy = a[i + 1] - a[h + 1],
-        dz = a[i + 2] - a[h + 2];
-      const dist = Math.hypot(dx, dy, dz);
-      const rt = rocheRadius(a[h + 3], a[h + 7], a[i + 3]);
-      if (dist < a[h + 7] || dist > rt) continue;
-      born.push(i);
-      break;
+  const kind = a[i + 19];
+  if (w.r.G <= 0 || w.r.formula || !canTear(kind) || a[i + 3] <= 0 ||
+      (isStar(kind) && a[i + 3] < 1)) return;
+  if (w.r.fields.some(f => f.kind === "freeze" &&
+      Math.hypot(a[i] - f.p[0], a[i+1] - f.p[1], a[i+2] - f.p[2]) < f.r)) return;
+  let hole = -1, ratio = 2.1, distance = 0;
+  for (const h of holes) {
+    const d = Math.hypot(a[h] - a[i], a[h+1] - a[i+1], a[h+2] - a[i+2]);
+    if (d < a[h + 7] || !d) return;
+    if (w.r.range > 0 && d > w.r.range) continue;
+    const rt = rocheRadius(a[h + 3], a[h + 7], a[i + 3], a[i + 7], !isStar(kind));
+    if (d / rt < ratio) {
+      ratio = d / rt;
+      distance = d;
+      hole = h;
     }
   }
+  if (hole >= 0) return { hole, ratio, distance };
+}
+
+export function disruptions(w: State, stars = starIndices(w.data)) {
+  const holes = stars
+    .map(j => j * S)
+    .filter(i => w.data[i + 19] === 2 && w.data[i + 3] > 0);
+  const born: {i: number; hole: number; distance: number}[] = [];
+  if (!holes.length) return born;
+  for (const j of stars) {
+    const i = j * S;
+    const source = tidalSource(w, i, holes);
+    if (source && source.ratio <= 1)
+      born.push({ i, hole: source.hole, distance: source.distance });
+  }
+  return born;
+}
+
+export function disrupt(w: State, born = disruptions(w)) {
   if (!born.length) return 0;
-  const shards = 28;
+  const a = w.data;
+  w.ruptures = (w.ruptures ?? []).filter(e => (w.tick - e.tick) * dt < FLASH_SECONDS);
+  const shards = 110;
   const next = new Float32Array(a.length + born.length * (shards - 1) * S);
   next.set(a);
   let slot = a.length / S;
-  for (const i of born) {
-    const mass = a[i + 3] / shards;
+  for (const { i, hole, distance: best } of born) {
     const px = a[i],
       py = a[i + 1],
       pz = a[i + 2];
-    let hx = 0,
-      hy = 0,
-      hz = 0,
-      best = 1e9;
-    for (const h of holes) {
-      const d = Math.hypot(a[i] - a[h], a[i + 1] - a[h + 1], a[i + 2] - a[h + 2]);
-      if (d < best) {
-        best = d;
-        hx = a[h] - px;
-        hy = a[h + 1] - py;
-        hz = a[h + 2] - pz;
+    w.ruptures.push({tick: w.tick, position: [px, py, pz]});
+    const hx = (a[hole] - px) / best,
+      hy = (a[hole + 1] - py) / best,
+      hz = (a[hole + 2] - pz) / best;
+    // Tangential direction in the orbital plane, so the stream bends around the hole.
+    let tx = a[i + 4] - a[hole + 4],
+      ty = a[i + 5] - a[hole + 5],
+      tz = a[i + 6] - a[hole + 6];
+    const along = tx * hx + ty * hy + tz * hz;
+    tx -= hx * along;
+    ty -= hy * along;
+    tz -= hz * along;
+    let tl = Math.hypot(tx, ty, tz);
+    if (tl < 1e-4) {
+      tx = Math.abs(hz) < 0.9 ? -hy : hz;
+      ty = Math.abs(hz) < 0.9 ? hx : 0;
+      tz = Math.abs(hz) < 0.9 ? 0 : -hx;
+      tl = Math.hypot(tx, ty, tz);
+    }
+    tx /= tl;
+    ty /= tl;
+    tz /= tl;
+    let bx = hy * tz - hz * ty,
+      by = hz * tx - hx * tz,
+      bz = hx * ty - hy * tx;
+    const bl = Math.hypot(bx, by, bz) || 1;
+    bx /= bl;
+    by /= bl;
+    bz /= bl;
+    const planet = a[i + 19] >= 3 && a[i + 19] <= 26;
+    const reach = Math.min(best * 0.65,
+      Math.max(a[i + 7] * (planet ? 5 : 2.4), 1.8) + Math.min(best * 0.22, 5));
+    const cr = Math.round(a[i + 16] * 255),
+      cg = Math.round(a[i + 17] * 255),
+      cb = Math.round(a[i + 18] * 255);
+    const base = (cr << 16) | (cg << 8) | cb;
+    // Equal and opposite pairs preserve both the centre of mass and momentum.
+    // Keep the original ID close to the centre for cameras following the body.
+    const pairs = Array.from({length: shards / 2}, (_, s) =>
+      s % 11 === 0 ? 2.6 : s % 4 === 0 ? 1.35 : 0.75);
+    const massSum = 2 * pairs.reduce((sum, v) => sum + v, 0);
+    pairs.forEach((weight, s) => {
+      const u = (2 * s + 1) / (shards - 1);
+      const jitter = Math.sin(s * 12.9898 + a[i + 15]) * 0.5;
+      const side = Math.cos(s * 78.233 + a[i + 15] * 0.37);
+      const bend = u * u * reach * 0.28;
+      const width = (0.3 + 0.65 * (1 - Math.abs(u))) * Math.max(a[i + 7], 0.35);
+      const dx = hx * u * reach + tx * (bend + side * width) + bx * jitter * width,
+        dy = hy * u * reach + ty * (bend + side * width) + by * jitter * width,
+        dz = hz * u * reach + tz * (bend + side * width) + bz * jitter * width;
+      const radial = u * (1.1 + Math.min(2.2, best * 0.04));
+      const swirl = u * 0.55 + side * 0.12;
+      const hot = planet
+        ? s % 5 === 0
+          ? 0xffc27a
+          : s % 3 === 0
+            ? 0xff8a4a
+            : base
+        : s % 3 === 0
+          ? 0xfff0c8
+          : s % 2
+            ? 0xffb15a
+            : 0xff7a32;
+      const radius = s % 11 === 0 ? Math.max(0.07, Math.min(0.16, a[i + 7] * 0.12))
+        : 0.035 + Math.abs(jitter) * 0.018;
+      for (const sign of [1, -1]) {
+        const original = s === 0 && sign === 1;
+        const dest = original ? i : slot++ * S;
+        put(next, dest / S, original ? a[i + 15] : w.next++,
+          [px + sign * dx, py + sign * dy, pz + sign * dz],
+          [a[i+4] + sign * (hx * radial + tx * swirl),
+           a[i+5] + sign * (hy * radial + ty * swirl),
+           a[i+6] + sign * (hz * radial + tz * swirl)],
+          a[i+3] * weight / massSum, hot, radius, a[i+11], planet ? 1.15 : 1.55);
+        next[dest + 12] = a[i+12] * weight / massSum;
+        next[dest + 14] = DEBRIS_AGE;
       }
-    }
-    const inv = 1 / (best || 1);
-    hx *= inv;
-    hy *= inv;
-    hz *= inv;
-    const tx = -hy,
-      ty = hx,
-      tz = 0.15;
-    for (let s = 0; s < shards; s++) {
-      const u = (s / (shards - 1) - 0.5) * 2;
-      const spread = 0.18 + Math.abs(u) * 0.55;
-      const p: V = [
-        px + hx * u * 1.6 + tx * spread * 0.35,
-        py + hy * u * 1.6 + ty * spread * 0.35,
-        pz + hz * u * 1.6 + tz * u * 0.4,
-      ];
-      const v: V = [
-        a[i + 4] + hx * u * 0.8 + tx * 0.25,
-        a[i + 5] + hy * u * 0.8 + ty * 0.25,
-        a[i + 6] + hz * u * 0.8,
-      ];
-      const dest = s === 0 ? i : slot++ * S;
-      put(
-        next,
-        dest / S,
-        s === 0 ? a[i + 15] : w.next++,
-        p,
-        v,
-        mass,
-        s % 3 ? 0xffb15a : 0xffe1b0,
-        0.05,
-        0,
-        1.3,
-        0,
-      );
-    }
+    });
   }
+  w.ruptures = w.ruptures.slice(-32);
   w.data = next;
   return born.length;
 }

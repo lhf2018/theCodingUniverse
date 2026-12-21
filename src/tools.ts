@@ -1,9 +1,10 @@
 import { bodySize, bodies, SYSTEM, displayPosition } from "./system";
+import { imagesAt, lensGeometry } from "./renderer/optics";
+import { LENS } from "./wonders";
 import { type V, type Field, S, clamp, put, palette, rng } from "./core";
 import { stellarLabel } from "./stellar";
 import type { Engine } from "./engine";
 import { addGas } from "./accretion";
-import { distances } from "./presets";
 import { $, btn, tools, click, num, select, bind, toast } from "./ui";
 export const xyz = (a: Float32Array, i: number): V => [
   a[i],
@@ -209,7 +210,7 @@ export class Tools {
   }
   reset() {
     this.follow = this.com = false;
-    this.e.cam.reset(distances[this.e.w.preset]);
+    this.e.resetCamera();
     $("orbit").classList.remove("on");
   }
   point(p = this.mouse) {
@@ -426,6 +427,7 @@ export class Tools {
     }, true);
   }
   pick(box: boolean) {
+    const lens=this.e.w.preset===LENS ? lensGeometry(this.e.cam,this.e.w.r.lens) : undefined;
     let a = this.e.w.data,
       [x, y] = this.mouse,
       [sx, sy] = this.start,
@@ -436,6 +438,17 @@ export class Tools {
     for (let i = 0; i < a.length; i += S) {
       let [u, v, z] = cam.project(a[i], a[i + 1], a[i + 2]);
       if (z > 1 || z < -1) continue;
+      if(lens){
+        for(const [px,py] of imagesAt(lens,u,v)){
+          if(box){
+            if((px-sx)*(px-x)<=0 && (py-sy)*(py-y)<=0)this.ids.add(a[i+15]);
+          }else{
+            const d=(px-x)**2+(py-y)**2;
+            if(d<best){best=d;this.ids.clear();this.ids.add(a[i+15]);}
+          }
+        }
+        continue;
+      }
       if (box) {
         if ((u - sx) * (u - x) <= 0 && (v - sy) * (v - y) <= 0)
           this.ids.add(a[i + 15]);
